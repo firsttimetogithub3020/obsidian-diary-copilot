@@ -6,7 +6,7 @@ import { globalSpeechRecognizer, evaluateOralMatch, OralMatchResult } from "../s
 import { VoiceStage } from "./voiceStage";
 
 export interface CardPanelCallbacks {
-  onAdopt: (text: string, kind: "continue" | "alternative" | "translation", sourceRange?: { from: number; to: number }, isDirectPaste?: boolean) => void;
+  onAdopt: (text: string, kind: "continue" | "alternative" | "translation", sourceRange?: { from: number; to: number }, isDirectPaste?: boolean, cardIdx?: number) => void;
   onDismiss: () => void;
   onHeightResize?: (newHeight: number) => void;
   onToneChange?: (tone: DiaryTone) => void;
@@ -232,6 +232,8 @@ export class CardPanel {
   private activeTabIdx = 0;
   private currentCards: CardDescriptor[] = [];
   private isShadowTyping = false;
+  private toggledCardIdx: number | null = null;
+  private toggledType: "replace" | "shadow" | null = null;
 
   // Inquiry Guided Mode State (Pinned Question Strip + Real-time Continuation Cards)
   private pinnedInquiryItem: InquiryItem | null = null;
@@ -868,6 +870,8 @@ export class CardPanel {
 
     this.isOralMode = false;
     this.isShadowTyping = false;
+    this.toggledCardIdx = null;
+    this.toggledType = null;
     globalSpeechRecognizer.stop();
 
     if (this.statusDotEl) {
@@ -930,6 +934,16 @@ export class CardPanel {
 
   getCurrentItem(): SuggestionItem | null {
     return this.currentItem;
+  }
+
+  public setToggledState(cardIdx: number | null, type: "replace" | "shadow" | null) {
+    this.toggledCardIdx = cardIdx;
+    this.toggledType = type;
+    this.renderBrowseMode();
+  }
+
+  public getToggledState(): { cardIdx: number | null; type: "replace" | "shadow" | null } {
+    return { cardIdx: this.toggledCardIdx, type: this.toggledType };
   }
 
   setTone(tone: DiaryTone) {
@@ -1034,6 +1048,8 @@ export class CardPanel {
 
     this.isOralMode = false;
     this.isShadowTyping = false;
+    this.toggledCardIdx = null;
+    this.toggledType = null;
     globalSpeechRecognizer.stop();
 
     // 1. Update brand text & tone display
@@ -1353,15 +1369,16 @@ export class CardPanel {
         speakSentence(card.text);
       });
 
+      const isThisToggledShadow = this.toggledCardIdx === idx && this.toggledType === "shadow";
       const shadowBtn = cardActions.createEl("button", {
-        cls: "diary-copilot-action-btn diary-copilot-card-action-btn diary-copilot-card-shadow-btn",
-        text: "✍️ 跟寫",
-        attr: { title: `進入鍵盤跟寫練習（亦可按 Alt+${idx + 1}）` },
+        cls: `diary-copilot-action-btn diary-copilot-card-action-btn diary-copilot-card-shadow-btn ${isThisToggledShadow ? "is-toggled-active" : ""}`,
+        text: isThisToggledShadow ? "↩️ 取消" : "✍️ 跟寫",
+        attr: { title: isThisToggledShadow ? "取消跟寫並復原原本文字" : `進入鍵盤跟寫練習（亦可按 Alt+${idx + 1}）` },
       });
       shadowBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         e.preventDefault();
-        this.callbacks.onAdopt(card.text, card.kind, effectiveSourceRange, false);
+        this.callbacks.onAdopt(card.text, card.kind, effectiveSourceRange, false, idx);
       });
 
       const oralBtn = cardActions.createEl("button", {
@@ -1378,19 +1395,17 @@ export class CardPanel {
       });
 
       const isReplace = !this.pinnedInquiryItem && (card.kind === "translation" || !!this.currentItem?.sourceRange);
+      const isThisToggledReplace = this.toggledCardIdx === idx && this.toggledType === "replace";
       const pasteBtn = cardActions.createEl("button", {
-        cls: "diary-copilot-action-btn diary-copilot-card-action-btn diary-copilot-card-paste-btn",
-        text: isReplace ? "⚡ 替換" : "⚡ 填入",
-        attr: { title: isReplace ? "直接以此表達替換日記原文" : "直接填入筆記" },
+        cls: `diary-copilot-action-btn diary-copilot-card-action-btn diary-copilot-card-paste-btn ${isThisToggledReplace ? "is-toggled-active" : ""}`,
+        text: isThisToggledReplace ? "↩️ 復原" : (isReplace ? "⚡ 替換" : "⚡ 填入"),
+        attr: { title: isThisToggledReplace ? "點擊復原原本文字" : (isReplace ? "直接以此表達替換日記原文" : "直接填入筆記") },
       });
       pasteBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         e.preventDefault();
         this.dismissSoftKeyboard();
-        this.callbacks.onAdopt(card.text, card.kind, effectiveSourceRange, true);
-        if (Platform.isMobile) {
-          this.closeCards(false, true);
-        }
+        this.callbacks.onAdopt(card.text, card.kind, effectiveSourceRange, true, idx);
       });
 
       // Single click on card body selects card, highlights it, updates header actions, and injects ghost text for shadow typing!
@@ -1449,15 +1464,16 @@ export class CardPanel {
       speakSentence(activeCard.text);
     });
 
+    const isThisToggledShadow = this.toggledCardIdx === this.activeTabIdx && this.toggledType === "shadow";
     const shadowBtn = cardActions.createEl("button", {
-      cls: "diary-copilot-action-btn diary-copilot-hero-action-btn diary-copilot-hero-shadow-btn",
-      text: "✍️ 跟寫",
-      attr: { title: "進入鍵盤跟寫練習" },
+      cls: `diary-copilot-action-btn diary-copilot-hero-action-btn diary-copilot-hero-shadow-btn ${isThisToggledShadow ? "is-toggled-active" : ""}`,
+      text: isThisToggledShadow ? "↩️ 取消" : "✍️ 跟寫",
+      attr: { title: isThisToggledShadow ? "取消跟寫並復原原本文字" : "進入鍵盤跟寫練習" },
     });
     shadowBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       e.preventDefault();
-      this.callbacks.onAdopt(activeCard.text, activeCard.kind, effectiveSourceRange, false);
+      this.callbacks.onAdopt(activeCard.text, activeCard.kind, effectiveSourceRange, false, this.activeTabIdx);
     });
 
     const effectiveSourceRange = this.pinnedInquiryItem ? undefined : this.currentItem?.sourceRange;
@@ -1475,19 +1491,17 @@ export class CardPanel {
     });
 
     const isReplace = !this.pinnedInquiryItem && (activeCard.kind === "translation" || !!this.currentItem?.sourceRange);
+    const isThisToggledReplace = this.toggledCardIdx === this.activeTabIdx && this.toggledType === "replace";
     const pasteBtn = cardActions.createEl("button", {
-      cls: "diary-copilot-action-btn diary-copilot-hero-action-btn diary-copilot-hero-paste-btn",
-      text: isReplace ? "⚡ 替換" : "⚡ 填入",
-      attr: { title: isReplace ? "直接以此表達替換日記原文" : "直接填入筆記" },
+      cls: `diary-copilot-action-btn diary-copilot-hero-action-btn diary-copilot-hero-paste-btn ${isThisToggledReplace ? "is-toggled-active" : ""}`,
+      text: isThisToggledReplace ? "↩️ 復原" : (isReplace ? "⚡ 替換" : "⚡ 填入"),
+      attr: { title: isThisToggledReplace ? "點擊復原原本文字" : (isReplace ? "直接以此表達替換日記原文" : "直接填入筆記") },
     });
     pasteBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       e.preventDefault();
       this.dismissSoftKeyboard();
-      this.callbacks.onAdopt(activeCard.text, activeCard.kind, effectiveSourceRange, true);
-      if (Platform.isMobile) {
-        this.closeCards(false, true);
-      }
+      this.callbacks.onAdopt(activeCard.text, activeCard.kind, effectiveSourceRange, true, this.activeTabIdx);
     });
 
     // Tap on card: on all platforms (desktop, tablet, mobile) injects ghost text for shadow typing!

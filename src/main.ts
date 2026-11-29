@@ -53,6 +53,14 @@ export default class DiaryCopilotPlugin extends Plugin {
   private lastAdoptedText = "";
   private lastAdoptedTime = 0;
   private activeShadowBackup: { from: number; originalText: string; filePath: string } | null = null;
+  private activeReplaceState: {
+    cardIdx: number;
+    cardText: string;
+    originalText: string;
+    from: number;
+    to: number;
+    filePath: string;
+  } | null = null;
 
   async onload() {
     await this.loadPluginData();
@@ -90,6 +98,8 @@ export default class DiaryCopilotPlugin extends Plugin {
         onShadowComplete: (completedText: string) => {
           new Notice("🎉 跟寫練習完成！", 2000);
           this.activeShadowBackup = null;
+          this.commitReplaceState();
+          this.cardPanel?.setToggledState(null, null);
           this.recordAdoption(completedText, "shadow");
           this.clearGhostText();
         },
@@ -124,6 +134,8 @@ export default class DiaryCopilotPlugin extends Plugin {
           this.clearGhostText();
         },
         onShadowAbandon: () => {
+          this.commitReplaceState();
+          this.cardPanel?.setToggledState(null, null);
           const rolledBack = this.rollbackShadowBackup();
           new Notice(rolledBack ? "已復原原本文字並解鎖卡片" : "已解鎖卡片", 1500);
           this.clearGhostText();
@@ -157,6 +169,7 @@ export default class DiaryCopilotPlugin extends Plugin {
             this.scheduler.clear();
             this.clearGhostText();
           }
+          this.commitReplaceState();
           this.cardPanel?.toggleFoldCards();
         },
         isShadowMode: () => this.scheduler.isShadowMode(),
@@ -706,13 +719,14 @@ export default class DiaryCopilotPlugin extends Plugin {
 
       if (isNewView || !this.cardPanel) {
         this.rollbackShadowBackup();
+        this.commitReplaceState();
         this.cardPanel?.destroy();
 
         this.activeView = activeMarkdownView;
         this.currentFilePath = activeMarkdownView.file?.path || "";
 
         this.cardPanel = new CardPanel(activeMarkdownView.contentEl, {
-          onAdopt: (text, kind, sourceRange, isDirectPaste) => this.adoptSuggestion(text, kind, sourceRange, isDirectPaste),
+          onAdopt: (text, kind, sourceRange, isDirectPaste, cardIdx) => this.adoptSuggestion(text, kind, sourceRange, isDirectPaste, "click", cardIdx),
           onDismiss: () => {
             this.handleDismiss();
           },
@@ -781,13 +795,16 @@ export default class DiaryCopilotPlugin extends Plugin {
               this.rollbackShadowBackup();
               this.scheduler.clear();
               this.clearGhostText();
+              this.cardPanel?.setToggledState(null, null);
             }
           },
           onUnlock: () => {
+            this.commitReplaceState();
             const rolledBack = this.rollbackShadowBackup();
             this.scheduler.clear();
             this.clearGhostText();
             this.cardPanel?.renderIdleState();
+            this.cardPanel?.setToggledState(null, null);
             new Notice(rolledBack ? "已復原原本文字並解鎖卡片" : "已解鎖卡片", 1200);
           },
           onOralInput: (spokenText: string, targetText: string) => {
@@ -889,6 +906,7 @@ export default class DiaryCopilotPlugin extends Plugin {
         });
       } else if (fileChanged) {
         this.rollbackShadowBackup();
+        this.commitReplaceState();
         this.currentFilePath = activeMarkdownView.file?.path || "";
         this.scheduler.clear();
         this.clearGhostText();
@@ -930,11 +948,13 @@ export default class DiaryCopilotPlugin extends Plugin {
   }
 
   handleDismiss() {
+    this.commitReplaceState();
     if (this.scheduler.isShadowMode()) {
       // Trigger 3: ESC unlocks shadow-typing and immediately 0ms refetches 4 fresh cards!
       const rolledBack = this.rollbackShadowBackup();
       this.scheduler.clear();
       this.clearGhostText();
+      this.cardPanel?.setToggledState(null, null);
       new Notice(rolledBack ? "已復原原本文字並解鎖卡片" : "已解鎖卡片", 1500);
 
       if (this.currentActiveEditorView && this.activeView && this.isEligibleNote(this.activeView.file)) {
@@ -1236,6 +1256,54 @@ export default class DiaryCopilotPlugin extends Plugin {
       return;
     }
 
+    // Auto-commit active replace state (方案 1 + 方案 3)
+    if (this.activeReplaceState) {
+      const rep = this.activeReplaceState;
+
+      if (update.docChanged) {
+        let isUserEditInsideTarget = false;
+        let isNewlineInserted = false;
+        let isTypingAfterTarget = false;
+
+        const cursor = update.state.selection.main.head;
+        const currentDocLength = update.state.doc.length;
+
+        // 方案 3: 手動修改該句的防呆保護
+        const currentSlice = update.state.sliceDoc(
+          Math.min(rep.from, currentDocLength),
+          Math.min(rep.to, currentDocLength)
+        );
+        if (currentSlice !== rep.cardText) {
+          isUserEditInsideTarget = true;
+        }
+
+        // 方案 1: If user pressed Enter, or typed after the target
+        for (const tr of update.transactions) {
+          if (tr.docChanged) {
+            tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
+              if (inserted.toString().includes("\n")) {
+                isNewlineInserted = true;
+              }
+              if (fromA >= rep.to) {
+                isTypingAfterTarget = true;
+              }
+            });
+          }
+        }
+
+        if (isUserEditInsideTarget || isNewlineInserted || (isTypingAfterTarget && cursor > rep.to + 1)) {
+          this.commitReplaceState();
+        }
+      } else if (update.selectionSet) {
+        // 方案 1: Cursor moved far away to another line / paragraph without editing
+        const cursor = update.state.selection.main.head;
+        const dist = Math.abs(cursor - rep.to);
+        if (dist > 100) {
+          this.commitReplaceState();
+        }
+      }
+    }
+
     if (!update.docChanged) {
       return;
     }
@@ -1285,6 +1353,7 @@ export default class DiaryCopilotPlugin extends Plugin {
   }
 
   async handlePolishSentence(explicitText?: string) {
+    this.commitReplaceState();
     const activeMarkdownView = this.getActiveMarkdownView();
     if (!activeMarkdownView || !activeMarkdownView.file) {
       new Notice("請先在筆記編輯器內操作");
@@ -1472,6 +1541,7 @@ export default class DiaryCopilotPlugin extends Plugin {
   }
 
   async handleInquiryPrompt() {
+    this.commitReplaceState();
     const activeMarkdownView = this.getActiveMarkdownView();
     if (!activeMarkdownView || !activeMarkdownView.file) {
       new Notice("請先在筆記編輯器內操作");
@@ -1636,13 +1706,49 @@ export default class DiaryCopilotPlugin extends Plugin {
     }
   }
 
+  private commitReplaceState() {
+    if (!this.activeReplaceState) return;
+    this.activeReplaceState = null;
+    this.cardPanel?.setToggledState(null, null);
+  }
+
+  private rollbackReplaceState(): boolean {
+    if (!this.activeReplaceState) return false;
+    const rep = this.activeReplaceState;
+    this.activeReplaceState = null;
+    this.cardPanel?.setToggledState(null, null);
+
+    const editorView = this.getEditorView();
+    if (!editorView) return false;
+
+    if (this.currentFilePath && rep.filePath && this.currentFilePath !== rep.filePath) {
+      return false;
+    }
+
+    try {
+      const docLength = editorView.state.doc.length;
+      const from = Math.max(0, Math.min(rep.from, docLength));
+      const to = Math.max(from, Math.min(rep.to, docLength));
+
+      editorView.dispatch({
+        changes: { from, to, insert: rep.originalText },
+        selection: { anchor: from + rep.originalText.length },
+        userEvent: "undo",
+      });
+      return true;
+    } catch (e) {
+      console.warn("[Diary Copilot] Failed to rollback replace state:", e);
+      return false;
+    }
+  }
+
   triggerCardAdopt(cardNumber: 1 | 2 | 3 | 4): boolean {
     const card = this.cardPanel?.getCardAt(cardNumber - 1);
     if (card && card.text) {
       const item = this.isPolishMode
         ? this.currentPolishItem
         : (this.cardPanel?.getCurrentItem() || this.scheduler.getCurrentSuggestion());
-      this.adoptSuggestion(card.text, card.kind, item?.sourceRange, false);
+      this.adoptSuggestion(card.text, card.kind, item?.sourceRange, false, "keyboard", cardNumber - 1);
       return true;
     }
 
@@ -1661,7 +1767,7 @@ export default class DiaryCopilotPlugin extends Plugin {
     if (!text || text.trim().length === 0) return false;
 
     const kind = item.sourceRange ? "translation" : (cardNumber === 1 ? "continue" : "alternative");
-    this.adoptSuggestion(text, kind, item.sourceRange, false);
+    this.adoptSuggestion(text, kind, item.sourceRange, false, "keyboard", cardNumber - 1);
     return true;
   }
 
@@ -1736,7 +1842,8 @@ export default class DiaryCopilotPlugin extends Plugin {
     kind: "continue" | "alternative" | "translation",
     sourceRange?: { from: number; to: number },
     isDirectPaste = false,
-    sourceChannel: "click" | "oral" | "keyboard" = "click"
+    sourceChannel: "click" | "oral" | "keyboard" = "click",
+    cardIdx?: number
   ) {
     const activeMarkdownView = this.getActiveMarkdownView();
     if (!activeMarkdownView || !activeMarkdownView.file) return;
@@ -1750,6 +1857,74 @@ export default class DiaryCopilotPlugin extends Plugin {
 
     const shouldDirectPaste = isDirectPaste;
 
+    // 1. Check Toggle OFF for [⚡ 替換] -> [↩️ 復原]: User clicked the SAME card's replace button again!
+    if (shouldDirectPaste && cardIdx !== undefined && this.activeReplaceState && this.activeReplaceState.cardIdx === cardIdx) {
+      const rep = this.activeReplaceState;
+      this.activeReplaceState = null;
+      this.cardPanel?.setToggledState(null, null);
+
+      const docLength = editorView.state.doc.length;
+      const from = Math.max(0, Math.min(rep.from, docLength));
+      const to = Math.max(from, Math.min(rep.to, docLength));
+
+      editorView.dispatch({
+        changes: { from, to, insert: rep.originalText },
+        selection: { anchor: from + rep.originalText.length },
+        userEvent: "undo",
+      });
+
+      new Notice("↩️ 已復原原本文字", 1500);
+      return;
+    }
+
+    // 2. Check Toggle OFF for [✍️ 跟寫] -> [↩️ 取消]: User clicked the SAME card's shadow button again!
+    if (!shouldDirectPaste && cardIdx !== undefined && this.cardPanel?.getToggledState()?.cardIdx === cardIdx && this.cardPanel?.getToggledState()?.type === "shadow") {
+      this.rollbackShadowBackup();
+      this.scheduler.clear();
+      this.clearGhostText();
+      this.cardPanel?.setToggledState(null, null);
+      new Notice("↩️ 已取消跟寫並復原原本文字", 1500);
+      return;
+    }
+
+    // 3. If entering shadow mode, rollback any prior shadow or replace state
+    if (!shouldDirectPaste) {
+      if (this.activeShadowBackup) {
+        this.rollbackShadowBackup();
+      }
+      if (this.activeReplaceState) {
+        this.rollbackReplaceState();
+      }
+    }
+
+    // 4. Cross-card replace switch: if already replaced by card A, and now card B replace is clicked
+    if (shouldDirectPaste && cardIdx !== undefined && this.activeReplaceState && this.activeReplaceState.cardIdx !== cardIdx) {
+      const rep = this.activeReplaceState;
+      const docLength = editorView.state.doc.length;
+      const from = Math.max(0, Math.min(rep.from, docLength));
+      const to = Math.max(from, Math.min(rep.to, docLength));
+      const originalText = rep.originalText;
+
+      editorView.dispatch({
+        changes: { from, to, insert: cleanText },
+        selection: { anchor: from + cleanText.length },
+        userEvent: "input",
+      });
+
+      this.activeReplaceState = {
+        cardIdx,
+        cardText: cleanText,
+        originalText,
+        from,
+        to: from + cleanText.length,
+        filePath: this.currentFilePath || activeMarkdownView.file.path,
+      };
+      this.cardPanel?.setToggledState(cardIdx, "replace");
+      this.recordAdoption(cleanText, kind, originalText);
+      new Notice("⚡ 已替換為此表達（再次點擊可復原）", 1500);
+      return;
+    }
+
     // Atomic Idempotency Guard: prevent double-insertion race conditions within 2500ms
     if (shouldDirectPaste) {
       if (this.lastAdoptedText === cleanText && Date.now() - this.lastAdoptedTime < 2500) {
@@ -1758,11 +1933,6 @@ export default class DiaryCopilotPlugin extends Plugin {
       }
       this.lastAdoptedText = cleanText;
       this.lastAdoptedTime = Date.now();
-    }
-
-    // If not direct paste (starting shadow typing), rollback any prior shadow backup to restore original note text first
-    if (!shouldDirectPaste && this.activeShadowBackup) {
-      this.rollbackShadowBackup();
     }
 
     const editor = activeMarkdownView.editor;
@@ -1864,19 +2034,26 @@ export default class DiaryCopilotPlugin extends Plugin {
         this.resetPolishToggleState();
         this.scheduler.clear();
         this.clearGhostText();
-        this.cardPanel?.renderIdleState();
-        if (Platform.isMobile) {
-          this.cardPanel?.closeCards(false, true);
+
+        if (cardIdx !== undefined) {
+          this.activeReplaceState = {
+            cardIdx,
+            cardText: cleanText,
+            originalText: replacedText,
+            from,
+            to: from + cleanText.length,
+            filePath: this.currentFilePath || activeMarkdownView.file.path,
+          };
+          this.cardPanel?.setToggledState(cardIdx, "replace");
+          new Notice("⚡ 已替換為此表達（再次點擊可復原）", 1500);
+        } else {
+          this.cardPanel?.renderIdleState();
+          new Notice(sourceChannel === "oral" ? "🎉 語音跟讀成功！已自動替換筆記！" : "⚡ 已成功替換！", 1500);
         }
         this.recordAdoption(cleanText, sourceChannel === "oral" ? "oral" : kind, replacedText);
-        if (sourceChannel === "oral") {
-          new Notice("🎉 語音跟讀成功！已自動替換筆記！", 2500);
-        } else {
-          new Notice("⚡ 已成功替換！", 1500);
-        }
         return;
       } else {
-        // Desktop shadow typing: backup and delete the original sentence
+        // Desktop / Mobile shadow typing: backup and delete the original sentence
         this.activeShadowBackup = {
           from,
           originalText: replacedText,
@@ -1906,16 +2083,23 @@ export default class DiaryCopilotPlugin extends Plugin {
         });
         this.scheduler.clear();
         this.clearGhostText();
-        this.cardPanel?.renderIdleState();
-        if (Platform.isMobile) {
-          this.cardPanel?.closeCards(false, true);
+
+        if (cardIdx !== undefined) {
+          this.activeReplaceState = {
+            cardIdx,
+            cardText: formattedInsert,
+            originalText: "",
+            from: targetPos,
+            to: targetPos + formattedInsert.length,
+            filePath: this.currentFilePath || activeMarkdownView.file.path,
+          };
+          this.cardPanel?.setToggledState(cardIdx, "replace");
+          new Notice("⚡ 已填入筆記（再次點擊可復原）", 1500);
+        } else {
+          this.cardPanel?.renderIdleState();
+          new Notice(sourceChannel === "oral" ? "🎉 語音跟讀成功！已自動套入筆記！" : "⚡ 已成功填入筆記！", 1500);
         }
         this.recordAdoption(cleanText, sourceChannel === "oral" ? "oral" : kind);
-        if (sourceChannel === "oral") {
-          new Notice("🎉 語音跟讀成功！已自動套入筆記！", 2500);
-        } else {
-          new Notice("⚡ 已成功填入筆記！", 1500);
-        }
         return;
       }
 
@@ -1939,7 +2123,12 @@ export default class DiaryCopilotPlugin extends Plugin {
     // Record adoption along with the original replaced text
     this.recordAdoption(cleanText, kind, replacedText);
 
-    new Notice(sourceRange ? "✍️ 已消除原文字，請跟寫練習！" : "✍️ 已套用建議，請跟寫練習！", 2000);
+    if (cardIdx !== undefined) {
+      this.cardPanel?.setToggledState(cardIdx, "shadow");
+      new Notice("✍️ 已消除原文字，請跟寫練習！（再次點擊可取消復原）", 2000);
+    } else {
+      new Notice(sourceRange ? "✍️ 已消除原文字，請跟寫練習！" : "✍️ 已套用建議，請跟寫練習！", 2000);
+    }
   }
 
   handleDirectPaste() {
@@ -1971,12 +2160,11 @@ export default class DiaryCopilotPlugin extends Plugin {
 
     // Clear shadow state & restore cards
     this.activeShadowBackup = null;
+    this.commitReplaceState();
+    this.cardPanel?.setToggledState(null, null);
     this.scheduler.clear();
     this.clearGhostText();
     this.cardPanel?.renderIdleState();
-    if (Platform.isMobile) {
-      this.cardPanel?.closeCards(false, true);
-    }
 
     this.recordAdoption(targetText, "continue");
     new Notice("⚡ 已直接填入完整句子！", 1500);

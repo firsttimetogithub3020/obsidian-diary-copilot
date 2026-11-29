@@ -767,6 +767,24 @@ body.is-phone .diary-copilot-header-sys .diary-copilot-action-btn {
   color: var(--text-accent) !important;
 }
 
+.diary-copilot-card-paste-btn.is-toggled-active,
+.diary-copilot-hero-paste-btn.is-toggled-active,
+.diary-copilot-card-shadow-btn.is-toggled-active,
+.diary-copilot-hero-shadow-btn.is-toggled-active {
+  background-color: var(--color-orange, #ea580c) !important;
+  border-color: var(--color-orange, #ea580c) !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+
+.diary-copilot-card-paste-btn.is-toggled-active:hover,
+.diary-copilot-hero-paste-btn.is-toggled-active:hover,
+.diary-copilot-card-shadow-btn.is-toggled-active:hover,
+.diary-copilot-hero-shadow-btn.is-toggled-active:hover {
+  background-color: #c2410c !important;
+  border-color: #c2410c !important;
+}
+
 .is-mobile .diary-copilot-card-action-btn,
 .is-mobile .diary-copilot-hero-action-btn {
   height: 36px !important;
