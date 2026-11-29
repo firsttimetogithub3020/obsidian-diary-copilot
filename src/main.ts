@@ -1939,7 +1939,9 @@ export default class DiaryCopilotPlugin extends Plugin {
     const docLength = editorView.state.doc.length;
     const fullDoc = editorView.state.doc.toString();
 
+    // Refocus editor:
     // On desktop, refocus editor (for oral adoption, slightly defer so OS dictation cleans up its session)
+    // On mobile, if starting shadow typing (!shouldDirectPaste), focus editor so soft keyboard pops up for typing!
     if (!Platform.isMobile) {
       if (sourceChannel === "oral") {
         window.setTimeout(() => {
@@ -1950,6 +1952,9 @@ export default class DiaryCopilotPlugin extends Plugin {
       } else {
         editor.focus();
       }
+    } else if (!shouldDirectPaste) {
+      // Mobile shadow typing: ensure editor is focused so soft keyboard appears for user to type
+      editor.focus();
     }
 
     const currentCursor = editor.posToOffset(editor.getCursor());

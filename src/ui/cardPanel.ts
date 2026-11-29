@@ -592,8 +592,10 @@ export class CardPanel {
       if (!target) return;
       if (this.panelEl && this.panelEl.contains(target)) return;
       if (target.closest(".cm-editor, .cm-content, [contenteditable='true'], textarea, input")) {
-        // Cursor placed in editor to type -> close cards
-        this.closeCards(true);
+        // Cursor placed in editor to type -> close cards only if currently expanded
+        if (this.isCardsExpanded && !this.isCollapsed) {
+          this.closeCards(true);
+        }
       }
     }, true);
 
@@ -683,6 +685,10 @@ export class CardPanel {
 
   public closeCards(forKeyboard = false, silent = false) {
     if (!this.panelEl) return;
+    if (forKeyboard && this.isCollapsed && this.panelEl.hasClass("is-cards-closed")) {
+      // Already collapsed and in keyboard mode, avoid re-triggering style mutations
+      return;
+    }
     if (this.isShadowTyping && !forKeyboard) {
       this.callbacks.onUnlock?.();
     }
@@ -956,6 +962,9 @@ export class CardPanel {
     this.currentItem = item;
     if (!this.panelEl || !this.contentAreaEl) return;
 
+    this.toggledCardIdx = null;
+    this.toggledType = null;
+
     // When user types in editor without inquiry, switch inquiry answers view back
     if (!this.pinnedInquiryItem && !isPolishMode && this.isShowingInquiryAnswers) {
       this.isShowingInquiryAnswers = false;
@@ -1048,8 +1057,6 @@ export class CardPanel {
 
     this.isOralMode = false;
     this.isShadowTyping = false;
-    this.toggledCardIdx = null;
-    this.toggledType = null;
     globalSpeechRecognizer.stop();
 
     // 1. Update brand text & tone display
@@ -1121,7 +1128,7 @@ export class CardPanel {
     // 3. Render Header Actions
     this.renderHeaderActionsBrowse();
 
-    if (Platform.isMobile) {
+    if (Platform.isMobile && !this.isKeyboardWriting && !this.isShadowTyping && this.toggledType !== "shadow") {
       this.dismissSoftKeyboard();
     }
 
@@ -1404,7 +1411,6 @@ export class CardPanel {
       pasteBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         e.preventDefault();
-        this.dismissSoftKeyboard();
         this.callbacks.onAdopt(card.text, card.kind, effectiveSourceRange, true, idx);
       });
 
@@ -1500,7 +1506,6 @@ export class CardPanel {
     pasteBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       e.preventDefault();
-      this.dismissSoftKeyboard();
       this.callbacks.onAdopt(activeCard.text, activeCard.kind, effectiveSourceRange, true, this.activeTabIdx);
     });
 
