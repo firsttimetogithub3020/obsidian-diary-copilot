@@ -52,6 +52,7 @@ export default class DiaryCopilotPlugin extends Plugin {
   private lastSelectedTime = 0;
   private lastAdoptedText = "";
   private lastAdoptedTime = 0;
+  private activeShadowBackup: { from: number; originalText: string; filePath: string } | null = null;
 
   async onload() {
     await this.loadPluginData();
@@ -88,6 +89,7 @@ export default class DiaryCopilotPlugin extends Plugin {
         },
         onShadowComplete: (completedText: string) => {
           new Notice("🎉 跟寫練習完成！", 2000);
+          this.activeShadowBackup = null;
           this.recordAdoption(completedText, "shadow");
           this.clearGhostText();
         },
@@ -103,6 +105,7 @@ export default class DiaryCopilotPlugin extends Plugin {
           }
           this.lastAdoptedText = cleanText;
           this.lastAdoptedTime = Date.now();
+          this.activeShadowBackup = null;
 
           const editorView = this.getEditorView();
           if (editorView) {
@@ -121,7 +124,8 @@ export default class DiaryCopilotPlugin extends Plugin {
           this.clearGhostText();
         },
         onShadowAbandon: () => {
-          new Notice("已解鎖卡片", 1500);
+          const rolledBack = this.rollbackShadowBackup();
+          new Notice(rolledBack ? "已復原原本文字並解鎖卡片" : "已解鎖卡片", 1500);
           this.clearGhostText();
         },
       }
@@ -148,6 +152,11 @@ export default class DiaryCopilotPlugin extends Plugin {
           this.handleInquiryPrompt();
         },
         onToggleCardsRequest: () => {
+          if (this.scheduler.isShadowMode()) {
+            this.rollbackShadowBackup();
+            this.scheduler.clear();
+            this.clearGhostText();
+          }
           this.cardPanel?.toggleFoldCards();
         },
         isShadowMode: () => this.scheduler.isShadowMode(),
@@ -526,6 +535,7 @@ export default class DiaryCopilotPlugin extends Plugin {
     if (isPanelCurrentlyOpen) {
       // User explicitly wants to CLOSE Copilot
       this.isCopilotGloballyMuted = true;
+      this.rollbackShadowBackup();
       this.cardPanel?.destroy();
       this.cardPanel = null;
       this.clearGhostText();
@@ -577,6 +587,7 @@ export default class DiaryCopilotPlugin extends Plugin {
 
     if (isCurrentlyOpen) {
       // User explicitly WANTS TO CLOSE!
+      this.rollbackShadowBackup();
       this.manuallyDisabledNotes.add(filePath);
       this.manuallyEnabledNotes.delete(filePath);
       this.cardPanel?.destroy();
@@ -694,6 +705,7 @@ export default class DiaryCopilotPlugin extends Plugin {
       const fileChanged = this.currentFilePath !== (activeMarkdownView.file?.path || "");
 
       if (isNewView || !this.cardPanel) {
+        this.rollbackShadowBackup();
         this.cardPanel?.destroy();
 
         this.activeView = activeMarkdownView;
@@ -718,6 +730,7 @@ export default class DiaryCopilotPlugin extends Plugin {
             this.handleInquiryPrompt();
           },
           onClose: () => {
+            this.rollbackShadowBackup();
             this.toggleCopilotInCurrentNote();
           },
           onCheckUpdate: () => {
@@ -739,6 +752,7 @@ export default class DiaryCopilotPlugin extends Plugin {
           },
           onOralStart: () => {
             // When entering Oral Studio, gracefully clear shadow typing & ghost text to prevent double-adoption race
+            this.rollbackShadowBackup();
             this.scheduler.clear();
             this.clearGhostText();
           },
@@ -760,14 +774,21 @@ export default class DiaryCopilotPlugin extends Plugin {
               (activeMarkdownView.editor as any)?.cm?.contentDOM?.blur?.();
             } catch {}
           },
-          onCardSelect: (text, kind, sourceRange) => {
-            this.adoptSuggestion(text, kind, sourceRange, false);
+          onCardSelect: () => {
+            // Option B: Clicking card body is for pure inspection/selection without deleting document text!
+            // If previous shadow typing was active, restore document to original state.
+            if (this.scheduler.isShadowMode()) {
+              this.rollbackShadowBackup();
+              this.scheduler.clear();
+              this.clearGhostText();
+            }
           },
           onUnlock: () => {
+            const rolledBack = this.rollbackShadowBackup();
             this.scheduler.clear();
             this.clearGhostText();
             this.cardPanel?.renderIdleState();
-            new Notice("已解鎖卡片", 1200);
+            new Notice(rolledBack ? "已復原原本文字並解鎖卡片" : "已解鎖卡片", 1200);
           },
           onOralInput: (spokenText: string, targetText: string) => {
             if (this.scheduler.checkOralMatch(spokenText, targetText)) {
@@ -867,6 +888,7 @@ export default class DiaryCopilotPlugin extends Plugin {
           },
         });
       } else if (fileChanged) {
+        this.rollbackShadowBackup();
         this.currentFilePath = activeMarkdownView.file?.path || "";
         this.scheduler.clear();
         this.clearGhostText();
@@ -910,9 +932,10 @@ export default class DiaryCopilotPlugin extends Plugin {
   handleDismiss() {
     if (this.scheduler.isShadowMode()) {
       // Trigger 3: ESC unlocks shadow-typing and immediately 0ms refetches 4 fresh cards!
+      const rolledBack = this.rollbackShadowBackup();
       this.scheduler.clear();
       this.clearGhostText();
-      new Notice("已解鎖卡片", 1500);
+      new Notice(rolledBack ? "已復原原本文字並解鎖卡片" : "已解鎖卡片", 1500);
 
       if (this.currentActiveEditorView && this.activeView && this.isEligibleNote(this.activeView.file)) {
         const docText = this.currentActiveEditorView.state.doc.toString();
@@ -1582,6 +1605,37 @@ export default class DiaryCopilotPlugin extends Plugin {
     });
   }
 
+  private rollbackShadowBackup(): boolean {
+    if (!this.activeShadowBackup) return false;
+    const backup = this.activeShadowBackup;
+    this.activeShadowBackup = null;
+
+    const editorView = this.getEditorView();
+    if (!editorView) return false;
+
+    // Safety check: ensure we are in the same file
+    if (this.currentFilePath && backup.filePath && this.currentFilePath !== backup.filePath) {
+      return false;
+    }
+
+    try {
+      const docLength = editorView.state.doc.length;
+      const from = Math.max(0, Math.min(backup.from, docLength));
+      const currentCursor = editorView.state.selection.main.head;
+      const to = Math.max(from, Math.min(currentCursor, docLength));
+
+      editorView.dispatch({
+        changes: { from, to, insert: backup.originalText },
+        selection: { anchor: from + backup.originalText.length },
+        userEvent: "undo",
+      });
+      return true;
+    } catch (e) {
+      console.warn("[Diary Copilot] Failed to rollback shadow backup:", e);
+      return false;
+    }
+  }
+
   triggerCardAdopt(cardNumber: 1 | 2 | 3 | 4): boolean {
     const card = this.cardPanel?.getCardAt(cardNumber - 1);
     if (card && card.text) {
@@ -1704,6 +1758,11 @@ export default class DiaryCopilotPlugin extends Plugin {
       this.lastAdoptedTime = Date.now();
     }
 
+    // If not direct paste (starting shadow typing), rollback any prior shadow backup to restore original note text first
+    if (!shouldDirectPaste && this.activeShadowBackup) {
+      this.rollbackShadowBackup();
+    }
+
     const editor = activeMarkdownView.editor;
     const docLength = editorView.state.doc.length;
     const fullDoc = editorView.state.doc.toString();
@@ -1779,12 +1838,22 @@ export default class DiaryCopilotPlugin extends Plugin {
     // Otherwise (clicking card body or pressing Alt+1~4), inject ghost text for shadow typing across all platforms!
     const shouldDirectPaste = isDirectPaste;
 
+    if (shouldDirectPaste && this.activeShadowBackup) {
+      from = this.activeShadowBackup.from;
+      to = Math.max(from, editorView.state.selection.main.head);
+      replacedText = this.activeShadowBackup.originalText;
+      this.activeShadowBackup = null;
+    }
+
     if (from >= 0 && to >= 0) {
       from = Math.max(0, Math.min(from, docLength));
       to = Math.max(0, Math.min(to, docLength));
-      replacedText = editorView.state.doc.sliceString(from, to);
+      if (!replacedText) {
+        replacedText = editorView.state.doc.sliceString(from, to);
+      }
 
       if (shouldDirectPaste) {
+        this.activeShadowBackup = null;
         // Direct paste: replace sourceRange directly with cleanText!
         editorView.dispatch({
           changes: { from, to, insert: cleanText },
@@ -1807,7 +1876,12 @@ export default class DiaryCopilotPlugin extends Plugin {
         }
         return;
       } else {
-        // Desktop shadow typing: delete the original sentence
+        // Desktop shadow typing: backup and delete the original sentence
+        this.activeShadowBackup = {
+          from,
+          originalText: replacedText,
+          filePath: this.currentFilePath || activeMarkdownView.file.path,
+        };
         editorView.dispatch({
           changes: { from, to, insert: "" },
           selection: { anchor: from },
@@ -1823,6 +1897,7 @@ export default class DiaryCopilotPlugin extends Plugin {
       const formattedInsert = snap.formattedText(cleanText);
 
       if (shouldDirectPaste) {
+        this.activeShadowBackup = null;
         // Direct paste: insert at snapped position with anti-glue formatting!
         editorView.dispatch({
           changes: { from: targetPos, to: targetPos, insert: formattedInsert },
@@ -1843,6 +1918,12 @@ export default class DiaryCopilotPlugin extends Plugin {
         }
         return;
       }
+
+      this.activeShadowBackup = {
+        from: targetPos,
+        originalText: "",
+        filePath: this.currentFilePath || activeMarkdownView.file.path,
+      };
 
       // For desktop shadow typing: use formatted text as target
       cleanText = formattedInsert;
@@ -1889,6 +1970,7 @@ export default class DiaryCopilotPlugin extends Plugin {
     });
 
     // Clear shadow state & restore cards
+    this.activeShadowBackup = null;
     this.scheduler.clear();
     this.clearGhostText();
     this.cardPanel?.renderIdleState();

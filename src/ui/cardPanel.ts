@@ -681,6 +681,9 @@ export class CardPanel {
 
   public closeCards(forKeyboard = false, silent = false) {
     if (!this.panelEl) return;
+    if (this.isShadowTyping && !forKeyboard) {
+      this.callbacks.onUnlock?.();
+    }
     this.isCardsExpanded = false;
     this.isCollapsed = true;
     if (forKeyboard) {
@@ -1350,6 +1353,17 @@ export class CardPanel {
         speakSentence(card.text);
       });
 
+      const shadowBtn = cardActions.createEl("button", {
+        cls: "diary-copilot-action-btn diary-copilot-card-action-btn diary-copilot-card-shadow-btn",
+        text: "✍️ 跟寫",
+        attr: { title: `進入鍵盤跟寫練習（亦可按 Alt+${idx + 1}）` },
+      });
+      shadowBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        this.callbacks.onAdopt(card.text, card.kind, effectiveSourceRange, false);
+      });
+
       const oralBtn = cardActions.createEl("button", {
         cls: "diary-copilot-action-btn diary-copilot-card-action-btn diary-copilot-oral-btn",
         text: "🎙️ 跟讀",
@@ -1433,6 +1447,17 @@ export class CardPanel {
       e.stopPropagation();
       e.preventDefault();
       speakSentence(activeCard.text);
+    });
+
+    const shadowBtn = cardActions.createEl("button", {
+      cls: "diary-copilot-action-btn diary-copilot-hero-action-btn diary-copilot-hero-shadow-btn",
+      text: "✍️ 跟寫",
+      attr: { title: "進入鍵盤跟寫練習" },
+    });
+    shadowBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      this.callbacks.onAdopt(activeCard.text, activeCard.kind, effectiveSourceRange, false);
     });
 
     const effectiveSourceRange = this.pinnedInquiryItem ? undefined : this.currentItem?.sourceRange;

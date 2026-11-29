@@ -753,6 +753,20 @@ body.is-phone .diary-copilot-header-sys .diary-copilot-action-btn {
   background-color: var(--interactive-accent-hover) !important;
 }
 
+.diary-copilot-card-shadow-btn,
+.diary-copilot-hero-shadow-btn {
+  background-color: var(--background-secondary) !important;
+  color: var(--text-normal) !important;
+  border: 1px solid var(--background-modifier-border) !important;
+}
+
+.diary-copilot-card-shadow-btn:hover,
+.diary-copilot-hero-shadow-btn:hover {
+  background-color: var(--background-modifier-hover) !important;
+  border-color: var(--interactive-accent) !important;
+  color: var(--text-accent) !important;
+}
+
 .is-mobile .diary-copilot-card-action-btn,
 .is-mobile .diary-copilot-hero-action-btn {
   height: 36px !important;
