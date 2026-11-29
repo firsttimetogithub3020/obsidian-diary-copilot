@@ -1748,8 +1748,10 @@ export default class DiaryCopilotPlugin extends Plugin {
     let cleanText = text.trim();
     if (!cleanText) return;
 
+    const shouldDirectPaste = isDirectPaste;
+
     // Atomic Idempotency Guard: prevent double-insertion race conditions within 2500ms
-    if (isDirectPaste) {
+    if (shouldDirectPaste) {
       if (this.lastAdoptedText === cleanText && Date.now() - this.lastAdoptedTime < 2500) {
         console.warn("[Diary Copilot] Suppressed duplicate direct adoption within 2.5s:", cleanText);
         return;
@@ -1834,10 +1836,8 @@ export default class DiaryCopilotPlugin extends Plugin {
       }
     }
 
-    // Use direct paste when explicitly requested (e.g. clicking ⚡ 自動填入 or completing oral shadowing).
-    // Otherwise (clicking card body or pressing Alt+1~4), inject ghost text for shadow typing across all platforms!
-    const shouldDirectPaste = isDirectPaste;
-
+    // Use direct paste when explicitly requested (e.g. clicking ⚡ 替換 or completing oral shadowing).
+    // Otherwise (clicking [✍️ 跟寫] or pressing Alt+1~4), inject ghost text for shadow typing across all platforms!
     if (shouldDirectPaste && this.activeShadowBackup) {
       from = this.activeShadowBackup.from;
       to = Math.max(from, editorView.state.selection.main.head);
@@ -1872,7 +1872,7 @@ export default class DiaryCopilotPlugin extends Plugin {
         if (sourceChannel === "oral") {
           new Notice("🎉 語音跟讀成功！已自動替換筆記！", 2500);
         } else {
-          new Notice("⚡ 已成功填入替換！", 1500);
+          new Notice("⚡ 已成功替換！", 1500);
         }
         return;
       } else {

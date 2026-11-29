@@ -1380,7 +1380,7 @@ export class CardPanel {
       const isReplace = !this.pinnedInquiryItem && (card.kind === "translation" || !!this.currentItem?.sourceRange);
       const pasteBtn = cardActions.createEl("button", {
         cls: "diary-copilot-action-btn diary-copilot-card-action-btn diary-copilot-card-paste-btn",
-        text: isReplace ? "⚡ 填入替換" : "⚡ 自動填入",
+        text: isReplace ? "⚡ 替換" : "⚡ 填入",
         attr: { title: isReplace ? "直接以此表達替換日記原文" : "直接填入筆記" },
       });
       pasteBtn.addEventListener("click", (e) => {
@@ -1477,7 +1477,7 @@ export class CardPanel {
     const isReplace = !this.pinnedInquiryItem && (activeCard.kind === "translation" || !!this.currentItem?.sourceRange);
     const pasteBtn = cardActions.createEl("button", {
       cls: "diary-copilot-action-btn diary-copilot-hero-action-btn diary-copilot-hero-paste-btn",
-      text: isReplace ? "⚡ 填入替換" : "⚡ 自動填入",
+      text: isReplace ? "⚡ 替換" : "⚡ 填入",
       attr: { title: isReplace ? "直接以此表達替換日記原文" : "直接填入筆記" },
     });
     pasteBtn.addEventListener("click", (e) => {
