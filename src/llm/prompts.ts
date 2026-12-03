@@ -26,6 +26,7 @@ export interface TidyPromptInput {
   replacedDraftSnippets?: string[];
   englishLevel: EnglishLevel;
   diaryTone?: DiaryTone;
+  hasHeadings?: boolean;
 }
 
 export function getToneInstructions(tone: DiaryTone = "casual"): string {
@@ -344,9 +345,16 @@ export function buildTidyUserPrompt(input: TidyPromptInput): string {
     text += `\n`;
   }
 
+  const headingRuleEnglish = input.hasHeadings
+    ? ` IMPORTANT: The raw draft is organized by Markdown section headings (# / ## / ###). You MUST preserve EVERY section in the exact same order, formatting each section heading as a level-3 Markdown heading ("### <Natural English Heading>", translating Chinese headings into concise, natural English titles) followed by that section's polished paragraphs. NEVER drop, merge, or flatten headings!`
+    : "";
+  const headingRuleChinese = input.hasHeadings
+    ? ` IMPORTANT: Preserve the exact same section structure and order using level-3 headings ("### <繁體中文標題>", keeping the user's original Chinese heading text when already in Chinese).`
+    : "";
+
   text += `Please process the diary entry into a JSON response with these exact fields:
-1. "english": Polished, natural English final diary text. Correct any spelling/grammar/awkward phrasing, preserve the author's authentic voice and natural sentence flow. Keep the user's genuine sentences without completely rewriting into an unrecognizable long essay.
-2. "chinese_translation": Natural and beautiful Traditional Chinese translation (繁體中文語意對照) of the polished English entry.
+1. "english": Polished, natural English final diary text. Correct any spelling/grammar/awkward phrasing, preserve the author's authentic voice and natural sentence flow. Keep the user's genuine sentences without completely rewriting into an unrecognizable long essay.${headingRuleEnglish}
+2. "chinese_translation": Natural and beautiful Traditional Chinese translation (繁體中文語意對照) of the polished English entry.${headingRuleChinese}
 3. "expressions": A list of 2 to 6 key natural English phrases/idioms/collocations used or relevant to the entry (including adopted ones), each with:
    - "phrase": the English expression (e.g. "pick up [language]", "be left behind", "adopt vs. adapt")
    - "meaning": clear Traditional Chinese explanation (繁體中文解釋及用法提示)

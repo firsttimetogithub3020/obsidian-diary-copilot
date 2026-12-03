@@ -3,6 +3,108 @@ import type DiaryCopilotPlugin from "../main";
 import { buildTidySystemPrompt, buildTidyUserPrompt } from "../llm/prompts";
 import { FullTextShadowingModal } from "../ui/fullTextShadowingModal";
 
+const SYSTEM_H2_END = "(?=\\n##\\s+(?:English|撰寫初稿|中文原稿|中文對照|Today's expressions)\\s*(?:\\n|$)|$)";
+
+/**
+ * Normalize user Markdown headings (# / ## / ###) so they nest cleanly as ### (or ####)
+ * inside the fixed ## English / ## 撰寫初稿 / ## 中文對照 template containers.
+ */
+function normalizeSubHeadings(text: string): string {
+  if (!text) return "";
+  const lines = text.split("\n");
+  let minLevel = 7;
+  for (const line of lines) {
+    const m = line.match(/^(#{1,6})\s+\S/);
+    if (m) {
+      minLevel = Math.min(minLevel, m[1].length);
+    }
+  }
+  if (minLevel >= 3 || minLevel === 7) {
+    return text.trim();
+  }
+  const shift = 3 - minLevel;
+  return lines
+    .map((line) => {
+      const m = line.match(/^(#{1,6})(\s+.+)$/);
+      if (!m) return line;
+      const nextLevel = Math.min(6, m[1].length + shift);
+      return `${"#".repeat(nextLevel)}${m[2]}`;
+    })
+    .join("\n")
+    .trim();
+}
+
+/**
+ * Only strip a leading `# ...` line if it is purely the note's date or filename title,
+ * preserving real user topic headings like `# 早上的反思`.
+ */
+function stripDocTitleHeadingOnly(text: string, basename: string, noteTitle: string): string {
+  const m = text.match(/^#\s+([^\n]+)\n+/);
+  if (!m) return text;
+  const headingText = m[1].trim();
+  const isDateOrFileTitle =
+    headingText === basename.trim() ||
+    headingText === noteTitle.trim() ||
+    /^\d{4}-\d{2}-\d{2}(?:\s|$)/.test(headingText);
+  return isDateOrFileTitle ? text.slice(m[0].length) : text;
+}
+
+/**
+ * Resilient JSON parser for Tidy Up responses (handles code fences, trailing commas, or truncated tail arrays).
+ */
+function parseTidyJsonSafe(responseText: string): any {
+  let cleaned = responseText.trim();
+  if (cleaned.startsWith("```")) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*\n?/, "").replace(/\n?```$/, "").trim();
+  }
+
+  const firstBrace = cleaned.indexOf("{");
+  if (firstBrace !== -1) {
+    const lastBrace = cleaned.lastIndexOf("}");
+    cleaned = lastBrace > firstBrace ? cleaned.slice(firstBrace, lastBrace + 1) : cleaned.slice(firstBrace);
+  }
+
+  // Attempt 1: direct parse
+  try {
+    return JSON.parse(cleaned);
+  } catch {}
+
+  // Attempt 2: remove trailing commas before } or ]
+  const noTrailingCommas = cleaned.replace(/,\s*([}\]])/g, "$1");
+  try {
+    return JSON.parse(noTrailingCommas);
+  } catch {}
+
+  // Attempt 3: recover truncated JSON by extracting core string fields + closing open structures
+  const extractJsonStringField = (src: string, key: string): string | null => {
+    const re = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`);
+    const match = src.match(re);
+    if (!match) return null;
+    try {
+      return JSON.parse(`"${match[1]}"`);
+    } catch {
+      return match[1].replace(/\\n/g, "\n").replace(/\\"/g, '"');
+    }
+  };
+
+  const english = extractJsonStringField(noTrailingCommas, "english");
+  const chinese = extractJsonStringField(noTrailingCommas, "chinese_translation") || extractJsonStringField(noTrailingCommas, "chinese_original");
+  if (english && english.trim().length > 0) {
+    console.warn("[Diary Copilot] Tidy JSON was partially malformed/truncated; recovered english & chinese fields safely.");
+    return {
+      english,
+      chinese_translation: chinese || "",
+      expressions: [],
+      upgrades: [],
+      mood: ["reflective"],
+      topics: [],
+    };
+  }
+
+  // Final throw with original error
+  return JSON.parse(noTrailingCommas);
+}
+
 export async function tidyUpTodayDiary(app: App, plugin: DiaryCopilotPlugin) {
   const activeView = app.workspace.getActiveViewOfType(MarkdownView);
   if (!activeView || !activeView.file) {
@@ -90,7 +192,10 @@ export async function tidyUpTodayDiary(app: App, plugin: DiaryCopilotPlugin) {
     let draftTextToProcess = rawDoc;
     let originalDraftText = rawDoc;
 
-    const existingDraftMatch = rawDoc.match(/## (?:撰寫初稿|中文原稿)\s*\n([\s\S]*?)(?=\n## |$)/);
+    const existingDraftRegex = new RegExp(`##\\s+(?:撰寫初稿|中文原稿)\\s*\\n([\\s\\S]*?)${SYSTEM_H2_END}`);
+    const existingEnglishRegex = new RegExp(`##\\s+English\\s*\\n([\\s\\S]*?)${SYSTEM_H2_END}`, "i");
+
+    const existingDraftMatch = rawDoc.match(existingDraftRegex);
     if (existingDraftMatch && existingDraftMatch[1].trim()) {
       originalDraftText = existingDraftMatch[1].trim()
         .replace(/\n*### 💡 (?:口說與寫作初稿盲點替換紀錄|初稿盲點替換紀錄|初稿表達升級|核心表達升級)[\s\S]*$/, "")
@@ -98,20 +203,22 @@ export async function tidyUpTodayDiary(app: App, plugin: DiaryCopilotPlugin) {
         .trim();
       draftTextToProcess = originalDraftText;
     } else {
-      const existingEnglishMatch = rawDoc.match(/## English\s*\n([\s\S]*?)(?=\n## |$)/);
+      const existingEnglishMatch = rawDoc.match(existingEnglishRegex);
       if (existingEnglishMatch && existingEnglishMatch[1].trim()) {
         draftTextToProcess = existingEnglishMatch[1].trim()
           .replace(/\n*### 💡 (?:口說與寫作初稿盲點替換紀錄|初稿盲點替換紀錄|初稿表達升級|核心表達升級)[\s\S]*$/, "")
           .replace(/\n*> 💡 寫作時替換之初稿片段[\s\S]*$/, "")
           .trim();
       } else {
-        const bodyCleaned = rawDoc
+        let bodyCleaned = rawDoc
           .replace(/^---[\s\S]*?\n---\s*/, "")
-          .replace(/^#\s+[^\n]+\n+/, "")
           .replace(/\n*### 💡 (?:口說與寫作初稿盲點替換紀錄|初稿盲點替換紀錄|初稿表達升級|核心表達升級)[\s\S]*$/, "")
-          .replace(/\n*> 💡 寫作時替換之初稿片段[\s\S]*$/, "");
-        if (bodyCleaned.trim()) {
-          draftTextToProcess = bodyCleaned.trim();
+          .replace(/\n*> 💡 寫作時替換之初稿片段[\s\S]*$/, "")
+          .trim();
+        // Preserve user topic headings (# / ## / ###); only strip a leading filename/date title
+        bodyCleaned = stripDocTitleHeadingOnly(bodyCleaned, file.basename, noteTitle).trim();
+        if (bodyCleaned) {
+          draftTextToProcess = bodyCleaned;
           originalDraftText = draftTextToProcess;
         }
       }
@@ -127,8 +234,9 @@ export async function tidyUpTodayDiary(app: App, plugin: DiaryCopilotPlugin) {
 
     // Clean any inline draft styling tags from text before sending to LLM
     draftTextToProcess = draftTextToProcess.replace(/<span style="[^"]*">([\s\S]*?)<\/span>/g, "$1");
+    const hasHeadings = /^#{1,4}\s+\S/m.test(draftTextToProcess);
 
-    // 4. Call LLM
+    // 4. Call LLM with generous output budget (8192 tokens) so multi-section diaries never truncate mid-JSON
     const systemPrompt = buildTidySystemPrompt(plugin.settings.englishLevel, plugin.settings.diaryTone);
     const userPrompt = buildTidyUserPrompt({
       rawContent: draftTextToProcess,
@@ -136,27 +244,18 @@ export async function tidyUpTodayDiary(app: App, plugin: DiaryCopilotPlugin) {
       replacedDraftSnippets,
       englishLevel: plugin.settings.englishLevel,
       diaryTone: plugin.settings.diaryTone,
+      hasHeadings,
     });
 
     const responseText = await plugin.llm.complete({
       systemPrompt,
       userPrompt,
       temperature: 0.3,
-      maxOutputTokens: 1600,
+      maxOutputTokens: 8192,
       modelOverride: plugin.settings.tidyModel || plugin.settings.model,
     });
 
-    // Clean JSON response (strip ```json fences if model wrapped them, extract outer JSON object)
-    let cleanedJson = responseText.trim();
-    if (cleanedJson.startsWith("```")) {
-      cleanedJson = cleanedJson.replace(/^```(?:json)?\s*\n?/, "").replace(/\n?```$/, "");
-    }
-    const jsonMatch = cleanedJson.match(/\{[\s\S]*\}/);
-    if (jsonMatch) {
-      cleanedJson = jsonMatch[0];
-    }
-
-    const result = JSON.parse(cleanedJson);
+    const result = parseTidyJsonSafe(responseText);
 
     // 5. Match related notes in vault by topics
     const topics: string[] = Array.isArray(result.topics) ? result.topics : [];
@@ -195,15 +294,16 @@ export async function tidyUpTodayDiary(app: App, plugin: DiaryCopilotPlugin) {
       expressionsMd = "- (今日無特別記錄的新表達)\n";
     }
 
-    const finalEnglish = (result.english || "").trim();
-    const chineseTranslation = (result.chinese_translation || result.chinese_original || "").trim();
+    const finalEnglish = normalizeSubHeadings((result.english || "").trim());
+    const chineseTranslation = normalizeSubHeadings((result.chinese_translation || result.chinese_original || "").trim());
 
-    // Prepare original draft content
+    // Prepare original draft content (normalize any # / ## user headings to ### so they nest cleanly under ## 撰寫初稿)
     let draftSectionContent = originalDraftText.replace(/<span style="[^"]*">([\s\S]*?)<\/span>/g, "$1").trim();
     draftSectionContent = draftSectionContent
       .replace(/\n*### 💡 (?:口說與寫作初稿盲點替換紀錄|初稿盲點替換紀錄|初稿表達升級|核心表達升級)[\s\S]*$/, "")
       .replace(/\n*> 💡 寫作時替換之初稿片段[\s\S]*$/, "")
       .trim();
+    draftSectionContent = normalizeSubHeadings(draftSectionContent);
 
     // Gather adoptions with source (oral/written blind spots replaced by polished sentences)
     const adoptionsWithSource = todayAdoptions.filter(
