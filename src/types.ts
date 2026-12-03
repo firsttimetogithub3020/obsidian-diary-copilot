@@ -38,6 +38,11 @@ export interface SuggestionItem {
   card2: string;
   card3: string;
   card4: string;
+  // Faithful minimal-edit proofread for original English sentences/paragraphs
+  proofreadText?: string | null;
+  proofreadNote?: string | null;
+  originalEnglishText?: string | null;
+  polishScope?: "sentence" | "paragraph";
   // Aliases for compatibility
   continueText: string;
   alternativeText: string;

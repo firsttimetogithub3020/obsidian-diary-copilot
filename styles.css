@@ -3348,3 +3348,139 @@ body.is-mobile .diary-copilot-panel.is-collapsed .diary-copilot-header-row-1 {
   color: var(--text-normal);
 }
 
+/* ==========================================================================
+   Faithful Minimal-Edit Proofread View (Desktop Option 2 & Mobile M2, 0px extra height)
+   ========================================================================== */
+.diary-copilot-action-btn.diary-copilot-proofread-toggle-btn {
+  border-color: rgba(16, 185, 129, 0.55) !important;
+  background-color: rgba(16, 185, 129, 0.14) !important;
+  color: var(--text-normal) !important;
+  font-weight: 600 !important;
+  white-space: nowrap;
+}
+
+.diary-copilot-action-btn.diary-copilot-proofread-toggle-btn:hover {
+  background-color: rgba(16, 185, 129, 0.24) !important;
+  border-color: rgba(16, 185, 129, 0.8) !important;
+}
+
+.diary-copilot-action-btn.diary-copilot-proofread-toggle-btn.is-showing-proofread {
+  border-color: var(--interactive-accent) !important;
+  background-color: rgba(var(--interactive-accent-rgb, 120, 80, 220), 0.16) !important;
+  color: var(--text-accent) !important;
+}
+
+.diary-copilot-proofread-card {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 8px;
+  padding: 10px 12px;
+  border: 1.5px solid rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diary-copilot-proofread-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.diary-copilot-proofread-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.diary-copilot-proofread-badge {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-normal);
+}
+
+.diary-copilot-proofread-text {
+  font-size: calc(var(--diary-copilot-font-size, 13.5px) + 0.5px);
+  line-height: 1.55;
+  color: var(--text-normal);
+  white-space: normal !important;
+  word-break: break-word !important;
+  user-select: text;
+}
+
+.diary-copilot-diff-added {
+  background: rgba(16, 185, 129, 0.22);
+  border-bottom: 1.5px solid rgba(16, 185, 129, 0.85);
+  border-radius: 3px;
+  padding: 0 2px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.diary-copilot-proofread-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.diary-copilot-proofread-meta-label {
+  font-weight: 600;
+  color: var(--text-normal);
+  margin-right: 2px;
+}
+
+.diary-copilot-proofread-orig,
+.diary-copilot-proofread-note {
+  white-space: normal;
+  word-break: break-word;
+}
+
+/* Mobile M2: Hero Card Proofread State & Top-Right Toggle Pill */
+.diary-copilot-hero-card.is-proofread-card {
+  border-color: rgba(16, 185, 129, 0.55) !important;
+  background: rgba(16, 185, 129, 0.06) !important;
+}
+
+.diary-copilot-hero-proofread-pill {
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  border: 1px solid rgba(16, 185, 129, 0.6);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  transition: all 0.15s ease;
+}
+
+.diary-copilot-hero-proofread-pill.is-active {
+  background: #10b981;
+  border-color: #10b981;
+  color: #ffffff !important;
+}
+
+.diary-copilot-proofread-mobile-note {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  word-break: break-word;
+}
+
+

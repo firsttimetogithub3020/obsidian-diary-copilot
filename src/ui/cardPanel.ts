@@ -57,6 +57,7 @@ interface CardDescriptor {
 }
 
 export function forceDismissSoftKeyboard() {
+  if (!Platform.isMobile) return;
   try {
     const activeEl = document.activeElement as HTMLElement;
     if (activeEl && typeof activeEl.blur === "function") {
@@ -234,6 +235,7 @@ export class CardPanel {
   private isShadowTyping = false;
   private toggledCardIdx: number | null = null;
   private toggledType: "replace" | "shadow" | null = null;
+  private isShowingProofread = false;
 
   // Inquiry Guided Mode State (Pinned Question Strip + Real-time Continuation Cards)
   private pinnedInquiryItem: InquiryItem | null = null;
@@ -631,6 +633,7 @@ export class CardPanel {
   }
 
   public dismissSoftKeyboard() {
+    if (!Platform.isMobile) return;
     this.isDismissingKeyboard = true;
     forceDismissSoftKeyboard();
     try {
@@ -878,6 +881,7 @@ export class CardPanel {
     this.isShadowTyping = false;
     this.toggledCardIdx = null;
     this.toggledType = null;
+    this.isShowingProofread = false;
     globalSpeechRecognizer.stop();
 
     if (this.statusDotEl) {
@@ -952,6 +956,26 @@ export class CardPanel {
     return { cardIdx: this.toggledCardIdx, type: this.toggledType };
   }
 
+  public hasProofreadContent(): boolean {
+    return !this.pinnedInquiryItem && !!(this.currentItem?.proofreadText && this.currentItem.proofreadText.trim().length > 0);
+  }
+
+  public toggleProofreadView(): boolean {
+    if (!this.hasProofreadContent()) return false;
+    this.isShowingProofread = !this.isShowingProofread;
+    this.resetToAutoFit();
+    this.renderBrowseMode();
+    return true;
+  }
+
+  public setProofreadView(show: boolean) {
+    if (show && !this.hasProofreadContent()) return;
+    if (this.isShowingProofread === show) return;
+    this.isShowingProofread = show;
+    this.resetToAutoFit();
+    this.renderBrowseMode();
+  }
+
   setTone(tone: DiaryTone) {
     if (this.toneSelectEl) {
       this.toneSelectEl.value = tone;
@@ -964,6 +988,7 @@ export class CardPanel {
 
     this.toggledCardIdx = null;
     this.toggledType = null;
+    this.isShowingProofread = !!(item?.proofreadText && item.proofreadText.trim().length > 0);
 
     // When user types in editor without inquiry, switch inquiry answers view back
     if (!this.pinnedInquiryItem && !isPolishMode && this.isShowingInquiryAnswers) {
@@ -1151,8 +1176,13 @@ export class CardPanel {
     const isWideScreen = (this.contentAreaEl.clientWidth || window.innerWidth) >= 640;
 
     if (isWideScreen && this.currentCards.length > 1) {
-      // DESKTOP & TABLET (iPad, Android Tablet, PC): 2x2 Clean Grid Layout with complete wrapped sentences!
-      this.renderDesktop2x2Grid();
+      if (this.isShowingProofread && this.hasProofreadContent()) {
+        // DESKTOP Option 2: In-place Faithful Proofread view (0px extra height)
+        this.renderDesktopProofreadView();
+      } else {
+        // DESKTOP & TABLET (iPad, Android Tablet, PC): 2x2 Clean Grid Layout with complete wrapped sentences!
+        this.renderDesktop2x2Grid();
+      }
     } else {
       // PHONE (iPhone, Android Phone) & NARROW SPLIT: Single Card with Bottom Capsule Tabs (NO swipe gestures!)
       this.renderMobileSingleCard();
@@ -1337,6 +1367,162 @@ export class CardPanel {
    * Desktop 2x2 Grid Layout: all 4 cards shown simultaneously with complete multi-line wrapped sentences
    * No inner duplicate mini-buttons (clean design); top action bar operates on selected card
    */
+  /**
+   * Render word-level diff highlighting for Faithful Minimal-Edit Proofread.
+   * Uses pure DOM nodes (createSpan / createTextNode) so word-lookup & clean text copying work seamlessly.
+   */
+  private renderProofreadDiffText(containerEl: HTMLElement, original: string | null | undefined, corrected: string) {
+    containerEl.empty();
+    const orig = (original || "").trim();
+    const corr = corrected.trim();
+    if (!orig || orig === corr) {
+      containerEl.setText(corr);
+      return;
+    }
+
+    const origTokens = orig.match(/[\w']+|\s+|[^\w\s]+/g) || [];
+    const corrTokens = corr.match(/[\w']+|\s+|[^\w\s]+/g) || [];
+
+    // Guard for very long paragraphs to keep LCS instant
+    if (origTokens.length * corrTokens.length > 40000) {
+      containerEl.setText(corr);
+      return;
+    }
+
+    const m = origTokens.length;
+    const n = corrTokens.length;
+    const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        if (origTokens[i] === corrTokens[j]) {
+          dp[i][j] = dp[i + 1][j + 1] + 1;
+        } else {
+          dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+        }
+      }
+    }
+
+    const matchedCorr = new Array<boolean>(n).fill(false);
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (origTokens[i] === corrTokens[j]) {
+        matchedCorr[j] = true;
+        i++;
+        j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        i++;
+      } else {
+        j++;
+      }
+    }
+
+    for (let k = 0; k < n; k++) {
+      const tok = corrTokens[k];
+      if (matchedCorr[k] || /^\s+$/.test(tok)) {
+        containerEl.appendChild(document.createTextNode(tok));
+      } else {
+        containerEl.createSpan({ cls: "diary-copilot-diff-added", text: tok });
+      }
+    }
+  }
+
+  /**
+   * Desktop Option 2: In-place Faithful Proofread View (0px extra height; toggles ⇄ 2x2 Grid via header button or Alt+0)
+   */
+  private renderDesktopProofreadView() {
+    if (!this.contentAreaEl || !this.currentItem?.proofreadText) return;
+    const item = this.currentItem;
+    const proofreadText = (item.proofreadText || "").trim();
+    if (!proofreadText) return;
+    const isParagraph = item.polishScope === "paragraph";
+    const effectiveSourceRange = this.pinnedInquiryItem ? undefined : item.sourceRange;
+    const PROOFREAD_CARD_IDX = -1;
+
+    const cardEl = this.contentAreaEl.createDiv({ cls: "diary-copilot-proofread-card" });
+
+    // Top row: badge + key hint on left, full 4 action buttons on right
+    const topRow = cardEl.createDiv({ cls: "diary-copilot-proofread-header" });
+    const titleGroup = topRow.createDiv({ cls: "diary-copilot-proofread-title-group" });
+    titleGroup.createSpan({
+      cls: "diary-copilot-proofread-badge",
+      text: isParagraph ? "🩹 原段微調 · 文法與語流校對" : "🩹 原句微調 · 文法與自然度校對",
+    });
+    titleGroup.createSpan({ cls: "key-hint", text: "Alt+0 切換 4 張改寫" });
+
+    const cardActions = topRow.createDiv({ cls: "diary-copilot-card-actions" });
+
+    const ttsBtn = cardActions.createEl("button", {
+      cls: "diary-copilot-action-btn diary-copilot-card-action-btn diary-copilot-tts-btn",
+      text: "🔊 朗讀",
+      attr: { title: "聆聽標準美式發音" },
+    });
+    ttsBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      speakSentence(proofreadText);
+    });
+
+    const isThisToggledShadow = this.toggledCardIdx === PROOFREAD_CARD_IDX && this.toggledType === "shadow";
+    const shadowBtn = cardActions.createEl("button", {
+      cls: `diary-copilot-action-btn diary-copilot-card-action-btn diary-copilot-card-shadow-btn ${isThisToggledShadow ? "is-toggled-active" : ""}`,
+      text: isThisToggledShadow ? "↩️ 取消" : "✍️ 跟寫",
+      attr: { title: isThisToggledShadow ? "取消跟寫並復原原本文字" : "進入鍵盤跟寫練習" },
+    });
+    shadowBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      this.callbacks.onAdopt(proofreadText, "translation", effectiveSourceRange, false, PROOFREAD_CARD_IDX);
+    });
+
+    const oralBtn = cardActions.createEl("button", {
+      cls: "diary-copilot-action-btn diary-copilot-card-action-btn diary-copilot-oral-btn",
+      text: "🎙️ 跟讀",
+      attr: { title: "開口說英語，視覺化即時判讀並自動填入" },
+    });
+    oralBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      this.dismissSoftKeyboard();
+      this.resetToAutoFit();
+      this.startOralShadowing(proofreadText, "translation", effectiveSourceRange);
+    });
+
+    const isThisToggledReplace = this.toggledCardIdx === PROOFREAD_CARD_IDX && this.toggledType === "replace";
+    const pasteBtn = cardActions.createEl("button", {
+      cls: `diary-copilot-action-btn diary-copilot-card-action-btn diary-copilot-card-paste-btn ${isThisToggledReplace ? "is-toggled-active" : ""}`,
+      text: isThisToggledReplace ? "↩️ 復原" : "⚡ 替換",
+      attr: { title: isThisToggledReplace ? "點擊復原原本文字" : "直接以微調後文字替換日記原文" },
+    });
+    pasteBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      this.callbacks.onAdopt(proofreadText, "translation", effectiveSourceRange, true, PROOFREAD_CARD_IDX);
+    });
+
+    // Main diff-highlighted proofread text
+    const textEl = cardEl.createDiv({ cls: "diary-copilot-proofread-text" });
+    this.renderProofreadDiffText(textEl, item.originalEnglishText, proofreadText);
+    attachWordLookup(textEl, this.callbacks.onWordLookup);
+
+    // Compact comparison footer (original + 1-line note)
+    if (item.originalEnglishText || item.proofreadNote) {
+      const metaEl = cardEl.createDiv({ cls: "diary-copilot-proofread-meta" });
+      if (item.originalEnglishText) {
+        const origLine = metaEl.createDiv({ cls: "diary-copilot-proofread-orig" });
+        origLine.createSpan({ cls: "diary-copilot-proofread-meta-label", text: isParagraph ? "原段：" : "原句：" });
+        const origTextSpan = origLine.createSpan({ text: item.originalEnglishText });
+        attachWordLookup(origTextSpan, this.callbacks.onWordLookup);
+      }
+      if (item.proofreadNote) {
+        const noteLine = metaEl.createDiv({ cls: "diary-copilot-proofread-note" });
+        noteLine.createSpan({ cls: "diary-copilot-proofread-meta-label", text: "重點：" });
+        noteLine.createSpan({ text: item.proofreadNote });
+      }
+    }
+  }
+
   private renderDesktop2x2Grid() {
     if (!this.contentAreaEl) return;
     const gridEl = this.contentAreaEl.createDiv({ cls: "diary-copilot-inquiry-grid" });
@@ -1431,32 +1617,72 @@ export class CardPanel {
   }
 
   /**
-   * Mobile / Tablet Layout: Single Hero Card + Bottom Capsule Tabs (NO swipe gestures to prevent sidebar conflicts)
+   * Mobile / Tablet Layout: Single Hero Card + Bottom 2x2 Capsule Tabs (M2: Proofread toggle pill on Hero Header top-right, 0px extra height!)
    */
   private renderMobileSingleCard() {
     if (!this.contentAreaEl) return;
     const activeCard = this.currentCards[this.activeTabIdx] || this.currentCards[0];
     if (!activeCard) return;
 
+    const hasProofread = this.hasProofreadContent();
+    const showProofread = hasProofread && this.isShowingProofread;
+    const isParagraph = this.currentItem?.polishScope === "paragraph";
+    const effectiveSourceRange = this.pinnedInquiryItem ? undefined : this.currentItem?.sourceRange;
+
+    const activeText = showProofread ? this.currentItem!.proofreadText!.trim() : activeCard.text;
+    const activeKind = showProofread ? "translation" : activeCard.kind;
+    const activeCardIdx = showProofread ? -1 : this.activeTabIdx;
+
     // 1. Hero Card
-    const heroCard = this.contentAreaEl.createDiv({ cls: "diary-copilot-hero-card" });
+    const heroCard = this.contentAreaEl.createDiv({
+      cls: `diary-copilot-hero-card ${showProofread ? "is-proofread-card" : ""}`,
+    });
 
     const heroHeader = heroCard.createDiv({ cls: "diary-copilot-hero-header" });
-    heroHeader.createSpan({ cls: "diary-copilot-hero-badge", text: activeCard.title });
-    if (activeCard.shortcut) {
+    const badgeTitle = showProofread
+      ? (isParagraph ? "🩹 原段微調" : "🩹 原句微調")
+      : activeCard.title;
+    heroHeader.createSpan({ cls: "diary-copilot-hero-badge", text: badgeTitle });
+
+    if (hasProofread) {
+      const proofToggleBtn = heroHeader.createEl("button", {
+        cls: `diary-copilot-hero-proofread-pill ${showProofread ? "is-active" : ""}`,
+        text: showProofread
+          ? (isParagraph ? "✓ 原段微調 · 看改寫" : "✓ 原句微調 · 看改寫")
+          : (isParagraph ? "🩹 切到原段微調" : "🩹 切到原句微調"),
+        attr: { title: showProofread ? "切回 4 種進階改寫" : "切換到保留原句的文法與自然度微調" },
+      });
+      const onToggleProof = (e: Event) => {
+        e.stopPropagation();
+        e.preventDefault();
+        this.isShowingProofread = !this.isShowingProofread;
+        this.resetToAutoFit();
+        this.renderBrowseMode();
+        this.dismissSoftKeyboard();
+      };
+      proofToggleBtn.addEventListener("touchstart", onToggleProof, { passive: false });
+      proofToggleBtn.addEventListener("click", onToggleProof);
+    } else if (activeCard.shortcut) {
       heroHeader.createSpan({ cls: "key-hint", text: activeCard.shortcut });
     }
 
-    // Full multi-line wrapped text (shows complete sentence)
-    const heroTextEl = heroCard.createDiv({ cls: "diary-copilot-hero-text", text: activeCard.text });
+    // Full multi-line wrapped text (with word-diff highlighting in Proofread mode)
+    const heroTextEl = heroCard.createDiv({ cls: "diary-copilot-hero-text" });
+    if (showProofread) {
+      this.renderProofreadDiffText(heroTextEl, this.currentItem?.originalEnglishText, activeText);
+    } else {
+      heroTextEl.setText(activeText);
+    }
     attachWordLookup(heroTextEl, this.callbacks.onWordLookup);
 
-    if (activeCard.subText) {
+    if (showProofread && this.currentItem?.proofreadNote) {
+      heroCard.createDiv({ cls: "diary-copilot-proofread-mobile-note", text: this.currentItem.proofreadNote });
+    } else if (!showProofread && activeCard.subText) {
       const subEl = heroCard.createDiv({ cls: "diary-copilot-card-translation-source", text: activeCard.subText });
       attachWordLookup(subEl, this.callbacks.onWordLookup);
     }
 
-    // Hero Card Action Bar (🔊 朗讀, 🎙️ 跟讀, ⚡ 自動填入 / ⚡ 填入替換)
+    // Hero Card Action Bar (🔊 朗讀, ✍️ 跟寫, 🎙️ 跟讀, ⚡ 替換 / 填入)
     const cardActions = heroCard.createDiv({ cls: "diary-copilot-hero-actions" });
 
     const ttsBtn = cardActions.createEl("button", {
@@ -1467,10 +1693,10 @@ export class CardPanel {
     ttsBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       e.preventDefault();
-      speakSentence(activeCard.text);
+      speakSentence(activeText);
     });
 
-    const isThisToggledShadow = this.toggledCardIdx === this.activeTabIdx && this.toggledType === "shadow";
+    const isThisToggledShadow = this.toggledCardIdx === activeCardIdx && this.toggledType === "shadow";
     const shadowBtn = cardActions.createEl("button", {
       cls: `diary-copilot-action-btn diary-copilot-hero-action-btn diary-copilot-hero-shadow-btn ${isThisToggledShadow ? "is-toggled-active" : ""}`,
       text: isThisToggledShadow ? "↩️ 取消" : "✍️ 跟寫",
@@ -1479,10 +1705,9 @@ export class CardPanel {
     shadowBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       e.preventDefault();
-      this.callbacks.onAdopt(activeCard.text, activeCard.kind, effectiveSourceRange, false, this.activeTabIdx);
+      this.callbacks.onAdopt(activeText, activeKind, effectiveSourceRange, false, activeCardIdx);
     });
 
-    const effectiveSourceRange = this.pinnedInquiryItem ? undefined : this.currentItem?.sourceRange;
     const oralBtn = cardActions.createEl("button", {
       cls: "diary-copilot-action-btn diary-copilot-hero-action-btn diary-copilot-oral-btn",
       text: "🎙️ 跟讀",
@@ -1493,11 +1718,11 @@ export class CardPanel {
       e.preventDefault();
       this.dismissSoftKeyboard();
       this.resetToAutoFit();
-      this.startOralShadowing(activeCard.text, activeCard.kind, effectiveSourceRange);
+      this.startOralShadowing(activeText, activeKind, effectiveSourceRange);
     });
 
-    const isReplace = !this.pinnedInquiryItem && (activeCard.kind === "translation" || !!this.currentItem?.sourceRange);
-    const isThisToggledReplace = this.toggledCardIdx === this.activeTabIdx && this.toggledType === "replace";
+    const isReplace = !this.pinnedInquiryItem && (activeKind === "translation" || !!this.currentItem?.sourceRange);
+    const isThisToggledReplace = this.toggledCardIdx === activeCardIdx && this.toggledType === "replace";
     const pasteBtn = cardActions.createEl("button", {
       cls: `diary-copilot-action-btn diary-copilot-hero-action-btn diary-copilot-hero-paste-btn ${isThisToggledReplace ? "is-toggled-active" : ""}`,
       text: isThisToggledReplace ? "↩️ 復原" : (isReplace ? "⚡ 替換" : "⚡ 填入"),
@@ -1506,21 +1731,21 @@ export class CardPanel {
     pasteBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       e.preventDefault();
-      this.callbacks.onAdopt(activeCard.text, activeCard.kind, effectiveSourceRange, true, this.activeTabIdx);
+      this.callbacks.onAdopt(activeText, activeKind, effectiveSourceRange, true, activeCardIdx);
     });
 
-    // Tap on card: on all platforms (desktop, tablet, mobile) injects ghost text for shadow typing!
+    // Tap on card body: pure selection/inspection
     heroCard.addEventListener("click", (e) => {
       const sel = window.getSelection()?.toString().trim();
       if (sel && sel.length > 0) return;
-      this.callbacks.onCardSelect?.(activeCard.text, activeCard.kind, effectiveSourceRange);
+      this.callbacks.onCardSelect?.(activeText, activeKind, effectiveSourceRange);
     });
 
-    // 2. Capsule Tabs Row below Hero Card (shows pagination pills)
+    // 2. Capsule Tabs Row below Hero Card (keeps exact 2x2 grid untouched; tapping any card exits proofread view!)
     if (this.currentCards.length > 1) {
       const tabsRow = this.contentAreaEl.createDiv({ cls: "diary-copilot-capsule-tabs" });
       this.currentCards.forEach((card, idx) => {
-        const isSelected = idx === this.activeTabIdx;
+        const isSelected = !showProofread && idx === this.activeTabIdx;
         const tabBtn = tabsRow.createEl("button", {
           cls: `diary-copilot-capsule-tab ${isSelected ? "is-active" : ""}`,
           text: isSelected ? `● ${card.title}` : card.title,
@@ -1529,6 +1754,7 @@ export class CardPanel {
         // Use touchstart with preventDefault to avoid losing focus on mobile editor
         tabBtn.addEventListener("touchstart", (e) => {
           e.preventDefault();
+          this.isShowingProofread = false;
           this.activeTabIdx = idx;
           this.resetToAutoFit();
           this.renderBrowseMode();
@@ -1537,6 +1763,7 @@ export class CardPanel {
 
         tabBtn.addEventListener("click", (e) => {
           e.preventDefault();
+          this.isShowingProofread = false;
           this.activeTabIdx = idx;
           this.resetToAutoFit();
           this.renderBrowseMode();
@@ -1680,6 +1907,27 @@ export class CardPanel {
         this.openCards(true);
         this.callbacks.onPolishRequest?.();
       });
+
+      // 3b. Desktop Option 2: In-place Proofread ⇄ 4-Cards toggle right inside existing header row (0px extra height!)
+      const isWideDesktop = !Platform.isMobile && (this.contentAreaEl?.clientWidth || window.innerWidth) >= 640;
+      if (isWideDesktop && this.hasProofreadContent()) {
+        const isParagraph = this.currentItem?.polishScope === "paragraph";
+        const proofToggleBtn = this.headerSysEl.createEl("button", {
+          cls: `diary-copilot-action-btn diary-copilot-proofread-toggle-btn ${this.isShowingProofread ? "is-showing-proofread" : ""}`,
+          text: this.isShowingProofread
+            ? "✨ 看 4 張改寫 (Alt+0)"
+            : (isParagraph ? "🩹 原段微調 (Alt+0)" : "🩹 原句微調 (Alt+0)"),
+          attr: {
+            "aria-label": this.isShowingProofread ? "切換回 4 種進階改寫字卡 (Alt+0)" : "切換到保留原句的文法與自然度微調 (Alt+0)",
+            title: this.isShowingProofread ? "切換回 4 種進階改寫字卡 (Alt+0)" : "切換到保留原句的文法與自然度微調 (Alt+0)",
+          },
+        });
+        proofToggleBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          this.toggleProofreadView();
+        });
+      }
 
       // 4. 卡片顯示切換：📖 展開 ⇄ 🔽 關閉
       const areCardsShowing = this.isCardsExpanded && 

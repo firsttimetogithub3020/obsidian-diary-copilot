@@ -16,6 +16,7 @@ export interface PolishPromptInput {
   englishLevel: EnglishLevel;
   tone?: DiaryTone;
   scope?: "sentence" | "paragraph";
+  includeProofread?: boolean;
 }
 
 export interface TidyPromptInput {
@@ -197,6 +198,19 @@ Output strict JSON only.`;
 export function buildPolishUserPrompt(input: PolishPromptInput): string {
   const isParagraph = input.scope === "paragraph";
   const tag = isParagraph ? "paragraph_to_polish" : "sentence_to_polish";
+  const withProofread = !!input.includeProofread;
+
+  const proofreadInstruction = withProofread
+    ? `
+0. "proofread": Faithful Minimal-Edit Proofread (${isParagraph ? "原段微調" : "原句微調"} — preserve the author's original English sentence structure, word order, and vocabulary to the MAXIMUM extent possible; ONLY fix grammar errors, wrong word forms/collocations, misused idioms, and clearly unnatural/Chinglish expressions. Do NOT unnecessarily rewrite parts that are already natural. If the original English is already completely accurate and natural, return it unchanged.)
+0b. "proofreadNote": A single concise Traditional Chinese summary (under 45 characters) briefly explaining the specific fixes made (e.g. "修正：tiring→tired（詞性）、sleep good→sleep well（搭配詞）"). If no edits were needed, output "✅ 原句已非常自然正確，無需修改。"`
+    : "";
+
+  const proofreadJsonFields = withProofread
+    ? `  "proofread": "...",
+  "proofreadNote": "...",
+`
+    : "";
 
   if (isParagraph) {
     return `<surrounding_context>
@@ -207,7 +221,7 @@ ${input.surroundingContext}
 ${input.targetSentence}
 </${tag}>
 
-Please provide 4 significantly better, natural, and expressive alternatives for the ENTIRE PARAGRAPH adhering to the requested tone:
+Please provide ${withProofread ? "1 faithful minimal-edit proofread plus " : ""}4 significantly better, natural, and expressive alternatives for the ENTIRE PARAGRAPH adhering to the requested tone:${proofreadInstruction}
 1. "card1": Natural Flow & Nuanced (最流暢自然、銜接滑順的整段母語表達)
 2. "card2": Vivid & Idiomatic (融入地道片語、生動修辭的整段表達)
 3. "card3": Concise & Punchy (精煉有力、去蕪存菁的整段表達)
@@ -216,7 +230,7 @@ Ensure smooth inter-sentence connections and varied rhythm, while keeping the au
 
 Return ONLY valid JSON matching:
 {
-  "card1": "...",
+${proofreadJsonFields}  "card1": "...",
   "card2": "...",
   "card3": "...",
   "card4": "..."
@@ -231,7 +245,7 @@ ${input.surroundingContext}
 ${input.targetSentence}
 </${tag}>
 
-Please provide 4 significantly better, natural, and expressive alternatives for the sentence adhering to the requested tone:
+Please provide ${withProofread ? "1 faithful minimal-edit proofread plus " : ""}4 significantly better, natural, and expressive alternatives for the sentence adhering to the requested tone:${proofreadInstruction}
 1. "card1": Natural & Nuanced (最精準貼合選定語調之表達)
 2. "card2": Vivid & Idiomatic (加入地道修辭或片語)
 3. "card3": Concise & Punchy (精煉有力表達)
@@ -239,7 +253,7 @@ Please provide 4 significantly better, natural, and expressive alternatives for 
 
 Return ONLY valid JSON matching:
 {
-  "card1": "...",
+${proofreadJsonFields}  "card1": "...",
   "card2": "...",
   "card3": "...",
   "card4": "..."

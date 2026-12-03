@@ -213,7 +213,28 @@ export default class DiaryCopilotPlugin extends Plugin {
           return;
         }
       }
+      if (e.key === "F3" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.defaultPrevented) return;
+        if (document.querySelector(".modal-container")) return;
+        if (this.getActiveMarkdownView()) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.handlePolishSentence();
+          return;
+        }
+      }
+      if (e.key === "F5" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.defaultPrevented) return;
+        if (document.querySelector(".modal-container")) return;
+        if (this.getActiveMarkdownView()) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.handleInquiryPrompt();
+          return;
+        }
+      }
       if (e.key === "F6") {
+        if (e.defaultPrevented) return;
         if (this.cardPanel) {
           this.cardPanel.toggleFoldCards();
           e.preventDefault();
@@ -222,7 +243,12 @@ export default class DiaryCopilotPlugin extends Plugin {
         }
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-        if (e.code === "Digit1" || e.key === "1" || e.key === "¡") {
+        if (e.code === "Digit0" || e.key === "0" || e.key === "º") {
+          if (this.cardPanel?.toggleProofreadView()) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        } else if (e.code === "Digit1" || e.key === "1" || e.key === "¡") {
           if (this.triggerCardAdopt(1)) {
             e.preventDefault();
             e.stopPropagation();
@@ -1352,6 +1378,14 @@ export default class DiaryCopilotPlugin extends Plugin {
     this.lastPolishCursor = -1;
   }
 
+  private isEnglishPolishTarget(text: string): boolean {
+    const asciiLetters = (text.match(/[a-zA-Z]/g) || []).length;
+    const cjkChars = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+    if (asciiLetters < 3) return false;
+    if (cjkChars === 0) return true;
+    return asciiLetters >= cjkChars * 4;
+  }
+
   async handlePolishSentence(explicitText?: string) {
     this.commitReplaceState();
     const activeMarkdownView = this.getActiveMarkdownView();
@@ -1360,9 +1394,11 @@ export default class DiaryCopilotPlugin extends Plugin {
       return;
     }
 
-    // Dismiss soft keyboard on mobile so user has full view of polish cards
-    forceDismissSoftKeyboard();
-    this.cardPanel?.dismissSoftKeyboard();
+    // Dismiss soft keyboard on mobile only (never blur editor on desktop so F3 toggle keeps working!)
+    if (Platform.isMobile) {
+      forceDismissSoftKeyboard();
+      this.cardPanel?.dismissSoftKeyboard();
+    }
     this.cardPanel?.openCards(true);
 
     // If note is in another folder (e.g. 日記 or 書摘), auto-invoke Copilot for this note
@@ -1413,6 +1449,7 @@ export default class DiaryCopilotPlugin extends Plugin {
         this.lastPolishCursor = cursor;
         this.lastPolishFilePath = filePath;
       } else if (
+        !this.isPolishMode &&
         this.lastSelectedText &&
         Date.now() - this.lastSelectedTime < 10000 &&
         this.lastSelectedRange
@@ -1480,10 +1517,11 @@ export default class DiaryCopilotPlugin extends Plugin {
     this.currentInquiryItem = null;
     this.cardPanel?.clearPinnedInquiry();
 
+    const isEnglishTarget = this.isEnglishPolishTarget(target.sentence);
     const loadingText =
       polishScope === "paragraph"
-        ? "📄 正在為您重塑整段語流與銜接..."
-        : "✨ 正在為您構思 4 種更地道優雅的單句表達...";
+        ? (isEnglishTarget ? "📄 正在進行原段微調與整段語流潤色..." : "📄 正在為您重塑整段語流與銜接...")
+        : (isEnglishTarget ? "🩹 正在進行原句微調與 4 種地道改寫..." : "✨ 正在為您構思 4 種更地道優雅的單句表達...");
     this.cardPanel?.setLoading(loadingText);
     this.clearGhostText();
 
@@ -1497,13 +1535,14 @@ export default class DiaryCopilotPlugin extends Plugin {
         englishLevel: this.settings.englishLevel,
         tone: this.settings.diaryTone,
         scope: polishScope,
+        includeProofread: isEnglishTarget,
       });
 
       const responseText = await this.llm.complete({
         systemPrompt,
         userPrompt,
         temperature: 0.7,
-        maxOutputTokens: polishScope === "paragraph" ? 900 : 400,
+        maxOutputTokens: polishScope === "paragraph" ? (isEnglishTarget ? 1500 : 900) : (isEnglishTarget ? 700 : 400),
       });
 
       if (currentReqId !== this.activePolishRequestId) return;
@@ -1515,11 +1554,22 @@ export default class DiaryCopilotPlugin extends Plugin {
 
       const parsed = JSON.parse(cleaned);
       const label = polishScope === "paragraph" ? "消除 (整段)" : "消除 (單句)";
+      const proofreadText = isEnglishTarget && typeof parsed.proofread === "string" && parsed.proofread.trim().length > 0
+        ? parsed.proofread.trim()
+        : null;
+      const proofreadNote = isEnglishTarget && typeof parsed.proofreadNote === "string" && parsed.proofreadNote.trim().length > 0
+        ? parsed.proofreadNote.trim()
+        : null;
+
       const polishItem: SuggestionItem = {
         card1: parsed.card1 || parsed.option1 || "",
         card2: parsed.card2 || parsed.option2 || "",
         card3: parsed.card3 || parsed.option3 || "",
         card4: parsed.card4 || parsed.option4 || "",
+        proofreadText,
+        proofreadNote,
+        originalEnglishText: isEnglishTarget ? target.sentence : null,
+        polishScope,
         continueText: parsed.card1 || parsed.option1 || "",
         alternativeText: parsed.card2 || parsed.option2 || "",
         translationText: parsed.card3 || parsed.option3 || "",
@@ -1743,6 +1793,7 @@ export default class DiaryCopilotPlugin extends Plugin {
   }
 
   triggerCardAdopt(cardNumber: 1 | 2 | 3 | 4): boolean {
+    this.cardPanel?.setProofreadView(false);
     const card = this.cardPanel?.getCardAt(cardNumber - 1);
     if (card && card.text) {
       const item = this.isPolishMode
