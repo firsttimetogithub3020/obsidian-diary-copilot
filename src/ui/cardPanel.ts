@@ -803,25 +803,32 @@ export class CardPanel {
       return;
     }
 
-    // Mobile standard cards view
+    // Mobile standard cards view: auto-fit tightly to content (no redundant bottom space, buttons never clipped!)
     if (Platform.isMobile && !this.hasUserManuallyResized) {
-      if (this.pinnedInquiryItem && !this.isShowingInquiryAnswers) {
-        this.panelEl.style.height = "auto";
-        requestAnimationFrame(() => {
-          if (!this.panelEl || this.hasUserManuallyResized || this.isCollapsed) return;
-          const measured = this.panelEl.offsetHeight;
-          if (measured > 0) {
-            document.body.style.setProperty("--diary-copilot-panel-height", `${measured}px`);
-          }
-        });
+      if (this.isOralMode) {
+        const oralHeight = Math.min(Math.round(window.innerHeight * 0.55), 390);
+        this.panelEl.style.height = `${oralHeight}px`;
+        this.panelEl.removeClass("is-compact");
+        this.panelEl.removeClass("is-collapsed");
+        document.body.style.setProperty("--diary-copilot-panel-height", `${oralHeight}px`);
         this.updateFoldButtonState();
         return;
       }
-      const targetHeight = Math.min(Math.round(window.innerHeight * 0.55), 390);
-      this.panelEl.style.height = `${targetHeight}px`;
+
+      this.panelEl.style.height = "auto";
       this.panelEl.removeClass("is-compact");
       this.panelEl.removeClass("is-collapsed");
-      document.body.style.setProperty("--diary-copilot-panel-height", `${targetHeight}px`);
+
+      const syncMeasuredHeight = () => {
+        if (!this.panelEl || this.hasUserManuallyResized || this.isCollapsed || this.isKeyboardWriting) return;
+        const measured = this.panelEl.offsetHeight;
+        if (measured > 0) {
+          document.body.style.setProperty("--diary-copilot-panel-height", `${measured}px`);
+        }
+      };
+      requestAnimationFrame(syncMeasuredHeight);
+      window.setTimeout(syncMeasuredHeight, 80);
+
       this.updateFoldButtonState();
       return;
     }
@@ -1674,8 +1681,11 @@ export class CardPanel {
       heroHeader.createSpan({ cls: "key-hint", text: activeCard.shortcut });
     }
 
+    // Scrollable body inside Hero Card: hugs short text tightly, scrolls smoothly on long paragraphs so action bar is NEVER clipped!
+    const heroBody = heroCard.createDiv({ cls: "diary-copilot-hero-body" });
+
     // Full multi-line wrapped text (with word-diff highlighting in Proofread mode)
-    const heroTextEl = heroCard.createDiv({ cls: "diary-copilot-hero-text" });
+    const heroTextEl = heroBody.createDiv({ cls: "diary-copilot-hero-text" });
     if (showProofread) {
       this.renderProofreadDiffText(heroTextEl, this.currentItem?.originalEnglishText, activeText);
     } else {
@@ -1684,9 +1694,9 @@ export class CardPanel {
     attachWordLookup(heroTextEl, this.callbacks.onWordLookup);
 
     if (showProofread && this.currentItem?.proofreadNote) {
-      heroCard.createDiv({ cls: "diary-copilot-proofread-mobile-note", text: this.currentItem.proofreadNote });
+      heroBody.createDiv({ cls: "diary-copilot-proofread-mobile-note", text: this.currentItem.proofreadNote });
     } else if (!showProofread && activeCard.subText) {
-      const subEl = heroCard.createDiv({ cls: "diary-copilot-card-translation-source", text: activeCard.subText });
+      const subEl = heroBody.createDiv({ cls: "diary-copilot-card-translation-source", text: activeCard.subText });
       attachWordLookup(subEl, this.callbacks.onWordLookup);
     }
 

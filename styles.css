@@ -636,14 +636,15 @@ body.is-phone .diary-copilot-header-sys .diary-copilot-action-btn {
 /* Full-width Hero Card */
 .diary-copilot-hero-card {
   width: 100%;
-  flex: 1;
+  flex: 0 1 auto;
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
   border-radius: 8px;
   padding: 8px 12px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 6px;
   box-sizing: border-box;
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
@@ -663,9 +664,11 @@ body.is-phone .diary-copilot-header-sys .diary-copilot-action-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   font-size: 11px;
   color: var(--text-muted);
-  margin-bottom: 4px;
+  margin-bottom: 0;
+  flex-shrink: 0;
   user-select: none;
 }
 
@@ -703,6 +706,17 @@ body.is-phone .diary-copilot-header-sys .diary-copilot-action-btn {
   margin-left: auto;
 }
 
+.diary-copilot-hero-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
 .diary-copilot-hero-text {
   font-size: var(--diary-copilot-font-size, 13.5px);
   color: var(--text-normal);
@@ -713,7 +727,7 @@ body.is-phone .diary-copilot-header-sys .diary-copilot-action-btn {
   user-select: text !important;
   -webkit-user-select: text !important;
   cursor: text !important;
-  flex: 1;
+  flex: 0 0 auto;
 }
 
 /* Dedicated Action Bar inside Hero Card and 2x2 Grid Cards */
@@ -723,10 +737,11 @@ body.is-phone .diary-copilot-header-sys .diary-copilot-action-btn {
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
-  margin-top: 8px;
-  padding-top: 6px;
+  margin-top: 2px;
+  padding-top: 7px;
   border-top: 1px solid var(--background-modifier-border);
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .diary-copilot-card-action-btn,
@@ -785,13 +800,41 @@ body.is-phone .diary-copilot-header-sys .diary-copilot-action-btn {
   border-color: #c2410c !important;
 }
 
-.is-mobile .diary-copilot-card-action-btn,
+.is-mobile .diary-copilot-hero-actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  margin-top: 2px;
+  padding-top: 8px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.is-mobile .diary-copilot-card-action-btn {
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 5px 10px !important;
+  font-size: 12.5px !important;
+  border-radius: 7px !important;
+}
+
 .is-mobile .diary-copilot-hero-action-btn {
-  height: 36px !important;
-  min-height: 36px !important;
-  padding: 6px 12px !important;
-  font-size: 13px !important;
-  border-radius: 8px !important;
+  width: 100% !important;
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 0 4px !important;
+  font-size: 12px !important;
+  border-radius: 7px !important;
+  white-space: nowrap !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+}
+
+.is-mobile .diary-copilot-hero-action-btn::before {
+  display: none !important;
 }
 
 /* Capsule Tabs Row: 2x2 Grid Layout for Complete Visibility */
@@ -1399,11 +1442,16 @@ body.has-diary-copilot-active.is-mobile .mobile-navbar {
 }
 
 .is-mobile .diary-copilot-panel {
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
   height: var(--diary-copilot-panel-height, auto);
   min-height: 52px;
-  max-height: 80vh;
-  gap: 2px;
+  max-height: 70vh;
+  gap: 6px;
+}
+
+.is-mobile .diary-copilot-panel-content {
+  flex: 0 1 auto;
+  gap: 6px;
 }
 
 /* Ensure Header Row 2 is hidden on mobile so action buttons are never duplicated */
@@ -1442,10 +1490,16 @@ body.has-diary-copilot-active.is-mobile .mobile-navbar {
 }
 
 .is-mobile .diary-copilot-hero-card {
-  padding: 4px 7px;
+  padding: 10px 12px 9px;
   width: 100%;
   min-height: 0;
-  border-radius: 6px;
+  border-radius: 10px;
+  gap: 6px;
+  flex: 0 1 auto;
+}
+
+.is-mobile .diary-copilot-hero-body {
+  max-height: 30vh;
 }
 
 .is-mobile .diary-copilot-locked-card {
@@ -1502,10 +1556,11 @@ body.has-diary-copilot-active.is-mobile .mobile-navbar {
 .is-mobile .diary-copilot-capsule-tabs {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 6px 8px;
+  gap: 6px;
   width: 100%;
-  padding-top: 4px;
-  padding-bottom: 4px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
 }
 
 .is-mobile .diary-copilot-capsule-tab {
@@ -1513,10 +1568,10 @@ body.has-diary-copilot-active.is-mobile .mobile-navbar {
   align-items: center;
   justify-content: center;
   width: 100%;
-  padding: 6px 10px;
+  padding: 0 8px;
   font-size: var(--diary-copilot-btn-font-size, 12px);
   font-weight: 500;
-  height: 36px;
+  height: 34px;
   border-radius: 8px;
   box-sizing: border-box;
 }
