@@ -7,14 +7,14 @@ export interface SelectionPopoverOptions {
   app: App;
   llm: GeminiProvider;
   isEnabled: () => boolean;
-  onPolish?: (text: string) => void;
+  onPolish?: (text: string, range?: { from: number; to: number }) => void;
 }
 
 export class SelectionPopover {
   private app: App;
   private llm: GeminiProvider;
   private isEnabled: () => boolean;
-  private onPolish?: (text: string) => void;
+  private onPolish?: (text: string, range?: { from: number; to: number }) => void;
 
   private popoverEl: HTMLElement | null = null;
   private cache = new Map<string, { pos: string; translation: string }>();
@@ -22,6 +22,8 @@ export class SelectionPopover {
   private debounceTimer: number | null = null;
   private dismissTimer: number | null = null;
   private currentQueryText = "";
+  private currentRawText = "";
+  private currentSelectionRange?: { from: number; to: number };
 
   constructor(options: SelectionPopoverOptions) {
     this.app = options.app;
@@ -73,16 +75,38 @@ export class SelectionPopover {
   handleSelection(
     selectedText: string,
     rect: { left: number; top: number; right: number; bottom: number },
-    immediate = false
+    immediate = false,
+    range?: { from: number; to: number }
   ) {
     if (!this.isEnabled()) {
       this.hide();
       return;
     }
 
-    const cleanText = selectedText.trim().replace(/^[^a-zA-Z0-9\u4e00-\u9fa5]+|[^a-zA-Z0-9\u4e00-\u9fa5]+$/g, "");
-    // Support words, phrases, and sentences up to 350 chars
-    if (cleanText.length === 0 || cleanText.length > 350) {
+    const rawTrimmed = selectedText.trim();
+    const cleanText = rawTrimmed.replace(/^[^a-zA-Z0-9\u4e00-\u9fa5]+|[^a-zA-Z0-9\u4e00-\u9fa5]+$/g, "");
+    if (cleanText.length === 0) {
+      return;
+    }
+
+    // Store raw selection & exact editor range (when selected inside note editor)
+    this.currentRawText = rawTrimmed;
+    this.currentSelectionRange = range;
+
+    // For longer selections (paragraphs > 350 chars up to 2000 chars), skip dictionary lookup and show polish-only bar!
+    if (cleanText.length > 350) {
+      if (cleanText.length <= 2000 && range && this.onPolish) {
+        if (this.dismissTimer !== null) {
+          window.clearTimeout(this.dismissTimer);
+          this.dismissTimer = null;
+        }
+        if (this.debounceTimer !== null) {
+          window.clearTimeout(this.debounceTimer);
+          this.debounceTimer = null;
+        }
+        this.activeRequestId++;
+        this.renderPopover(rawTrimmed, rect, { pos: "", translation: `已選取 ${rawTrimmed.length} 字` }, false, true);
+      }
       return;
     }
 
@@ -138,7 +162,8 @@ export class SelectionPopover {
     text: string,
     rect: { left: number; top: number; right: number; bottom: number },
     result: { pos: string; translation: string } | null,
-    isLoading: boolean
+    isLoading: boolean,
+    isPolishOnly = false
   ) {
     if (!this.popoverEl) {
       this.popoverEl = document.body.createDiv({ cls: "diary-copilot-selection-popover" });
@@ -150,18 +175,18 @@ export class SelectionPopover {
 
     // Query text badge (clickable to speak pronunciation)
     const termSpan = contentDiv.createSpan({ cls: "popover-term" });
-    termSpan.setText(text.length > 28 ? text.slice(0, 26) + "..." : text);
+    termSpan.setText(isPolishOnly ? "📄 已選段落" : (text.length > 28 ? text.slice(0, 26) + "..." : text));
     termSpan.setAttribute("title", "點擊聆聽發音");
     termSpan.addEventListener("click", (e) => {
       e.stopPropagation();
-      speakSentence(text);
+      speakSentence(this.currentRawText || text);
     });
 
     if (isLoading) {
       const loadingSpan = contentDiv.createSpan({ cls: "popover-loading" });
       loadingSpan.setText(" ⏳ 查詢中...");
     } else if (result) {
-      const posText = result.pos ? result.pos.trim() : (text.trim().includes(" ") ? "phr." : "");
+      const posText = result.pos ? result.pos.trim() : (!isPolishOnly && text.trim().includes(" ") ? "phr." : "");
       if (posText) {
         const posBadge = contentDiv.createSpan({ cls: "popover-pos" });
         posBadge.setText(posText);
@@ -171,8 +196,34 @@ export class SelectionPopover {
       transSpan.setText(result.translation || "");
     }
 
-    // Action buttons (🔊 Pronunciation & ✕ Close)
+    // Action buttons (🩹 微調, 🔊 Pronunciation, ✕ Close)
     const actions = this.popoverEl.createDiv({ cls: "popover-actions" });
+
+    // 🩹 Targeted Proofread / Polish button (appears whenever user selected text inside the note editor)
+    if (this.onPolish && this.currentSelectionRange) {
+      const capturedText = this.currentRawText || text;
+      const capturedRange = { ...this.currentSelectionRange };
+      const polishBtn = actions.createEl("button", {
+        cls: "popover-btn popover-polish-btn",
+        text: "🩹 微調",
+        attr: { "aria-label": "針對選取的字／詞／段進行精準微調與改寫", title: "針對選取範圍進行原句微調與改寫" },
+      });
+      let triggered = false;
+      const triggerPolish = (e: Event) => {
+        if (triggered) return;
+        triggered = true;
+        e.stopPropagation();
+        e.preventDefault();
+        this.hide();
+        this.onPolish?.(capturedText, capturedRange);
+      };
+      polishBtn.addEventListener("mousedown", triggerPolish);
+      polishBtn.addEventListener("touchstart", triggerPolish, { passive: false });
+      polishBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+      });
+    }
 
     // 🔊 Pronunciation button
     const speakBtn = actions.createEl("button", {
@@ -183,7 +234,7 @@ export class SelectionPopover {
     speakBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       e.preventDefault();
-      speakSentence(text);
+      speakSentence(this.currentRawText || text);
     });
 
     // Close button

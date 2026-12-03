@@ -1436,7 +1436,9 @@ export class CardPanel {
     const item = this.currentItem;
     const proofreadText = (item.proofreadText || "").trim();
     if (!proofreadText) return;
-    const isParagraph = item.polishScope === "paragraph";
+    const scope = item.polishScope || "sentence";
+    const isFragment = scope === "fragment";
+    const isParagraph = scope === "paragraph";
     const effectiveSourceRange = this.pinnedInquiryItem ? undefined : item.sourceRange;
     const PROOFREAD_CARD_IDX = -1;
 
@@ -1447,7 +1449,11 @@ export class CardPanel {
     const titleGroup = topRow.createDiv({ cls: "diary-copilot-proofread-title-group" });
     titleGroup.createSpan({
       cls: "diary-copilot-proofread-badge",
-      text: isParagraph ? "🩹 原段微調 · 文法與語流校對" : "🩹 原句微調 · 文法與自然度校對",
+      text: isFragment
+        ? "🩹 選詞微調 · 文法與搭配校對"
+        : isParagraph
+          ? "🩹 原段微調 · 文法與語流校對"
+          : "🩹 原句微調 · 文法與自然度校對",
     });
     titleGroup.createSpan({ cls: "key-hint", text: "Alt+0 切換 4 張改寫" });
 
@@ -1511,7 +1517,10 @@ export class CardPanel {
       const metaEl = cardEl.createDiv({ cls: "diary-copilot-proofread-meta" });
       if (item.originalEnglishText) {
         const origLine = metaEl.createDiv({ cls: "diary-copilot-proofread-orig" });
-        origLine.createSpan({ cls: "diary-copilot-proofread-meta-label", text: isParagraph ? "原段：" : "原句：" });
+        origLine.createSpan({
+          cls: "diary-copilot-proofread-meta-label",
+          text: isFragment ? "原詞：" : isParagraph ? "原段：" : "原句：",
+        });
         const origTextSpan = origLine.createSpan({ text: item.originalEnglishText });
         attachWordLookup(origTextSpan, this.callbacks.onWordLookup);
       }
@@ -1626,7 +1635,10 @@ export class CardPanel {
 
     const hasProofread = this.hasProofreadContent();
     const showProofread = hasProofread && this.isShowingProofread;
-    const isParagraph = this.currentItem?.polishScope === "paragraph";
+    const scope = this.currentItem?.polishScope || "sentence";
+    const isFragment = scope === "fragment";
+    const isParagraph = scope === "paragraph";
+    const proofLabel = isFragment ? "選詞微調" : isParagraph ? "原段微調" : "原句微調";
     const effectiveSourceRange = this.pinnedInquiryItem ? undefined : this.currentItem?.sourceRange;
 
     const activeText = showProofread ? this.currentItem!.proofreadText!.trim() : activeCard.text;
@@ -1639,17 +1651,13 @@ export class CardPanel {
     });
 
     const heroHeader = heroCard.createDiv({ cls: "diary-copilot-hero-header" });
-    const badgeTitle = showProofread
-      ? (isParagraph ? "🩹 原段微調" : "🩹 原句微調")
-      : activeCard.title;
+    const badgeTitle = showProofread ? `🩹 ${proofLabel}` : activeCard.title;
     heroHeader.createSpan({ cls: "diary-copilot-hero-badge", text: badgeTitle });
 
     if (hasProofread) {
       const proofToggleBtn = heroHeader.createEl("button", {
         cls: `diary-copilot-hero-proofread-pill ${showProofread ? "is-active" : ""}`,
-        text: showProofread
-          ? (isParagraph ? "✓ 原段微調 · 看改寫" : "✓ 原句微調 · 看改寫")
-          : (isParagraph ? "🩹 切到原段微調" : "🩹 切到原句微調"),
+        text: showProofread ? `✓ ${proofLabel} · 看改寫` : `🩹 切到${proofLabel}`,
         attr: { title: showProofread ? "切回 4 種進階改寫" : "切換到保留原句的文法與自然度微調" },
       });
       const onToggleProof = (e: Event) => {
@@ -1911,12 +1919,13 @@ export class CardPanel {
       // 3b. Desktop Option 2: In-place Proofread ⇄ 4-Cards toggle right inside existing header row (0px extra height!)
       const isWideDesktop = !Platform.isMobile && (this.contentAreaEl?.clientWidth || window.innerWidth) >= 640;
       if (isWideDesktop && this.hasProofreadContent()) {
-        const isParagraph = this.currentItem?.polishScope === "paragraph";
+        const scope = this.currentItem?.polishScope || "sentence";
+        const proofLabel = scope === "fragment" ? "選詞微調" : scope === "paragraph" ? "原段微調" : "原句微調";
         const proofToggleBtn = this.headerSysEl.createEl("button", {
           cls: `diary-copilot-action-btn diary-copilot-proofread-toggle-btn ${this.isShowingProofread ? "is-showing-proofread" : ""}`,
           text: this.isShowingProofread
             ? "✨ 看 4 張改寫 (Alt+0)"
-            : (isParagraph ? "🩹 原段微調 (Alt+0)" : "🩹 原句微調 (Alt+0)"),
+            : `🩹 ${proofLabel} (Alt+0)`,
           attr: {
             "aria-label": this.isShowingProofread ? "切換回 4 種進階改寫字卡 (Alt+0)" : "切換到保留原句的文法與自然度微調 (Alt+0)",
             title: this.isShowingProofread ? "切換回 4 種進階改寫字卡 (Alt+0)" : "切換到保留原句的文法與自然度微調 (Alt+0)",

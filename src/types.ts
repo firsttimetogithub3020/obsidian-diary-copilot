@@ -42,7 +42,7 @@ export interface SuggestionItem {
   proofreadText?: string | null;
   proofreadNote?: string | null;
   originalEnglishText?: string | null;
-  polishScope?: "sentence" | "paragraph";
+  polishScope?: "fragment" | "sentence" | "paragraph";
   // Aliases for compatibility
   continueText: string;
   alternativeText: string;

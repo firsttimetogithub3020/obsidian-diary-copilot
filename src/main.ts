@@ -272,19 +272,26 @@ export default class DiaryCopilotPlugin extends Plugin {
       }
     });
 
-    // Initialize Selection Popover for Instant Word/Phrase Lookup & Google Translate
+    // Initialize Selection Popover for Instant Word/Phrase Lookup & Targeted Proofread/Polish
     this.selectionPopover = new SelectionPopover({
       app: this.app,
       llm: this.llm,
       isEnabled: () => this.settings.enableSelectionLookup ?? true,
-      onPolish: (text) => this.handlePolishSentence(text),
+      onPolish: (text, range) => this.handlePolishSentence(text, range),
     });
 
-    // Global mouseup/touchend for selection lookup across note editor, suggestion cards, ghost text, and locked screens
+    // Global mouseup/touchend for selection lookup across suggestion cards, reading view, ghost text, and locked screens
     const handleSelectionFromDOM = () => {
       window.setTimeout(() => {
         const sel = window.getSelection();
         if (!sel || sel.isCollapsed) return;
+
+        // Editor selections are handled with exact CodeMirror offsets by handleEditorUpdate (avoid overwriting range!)
+        const anchorNode = sel.anchorNode;
+        const anchorEl = anchorNode instanceof HTMLElement ? anchorNode : anchorNode?.parentElement;
+        if (anchorEl && anchorEl.closest(".cm-editor")) {
+          return;
+        }
 
         const rawText = sel.toString().trim();
         const text = rawText.replace(/^[^a-zA-Z0-9\u4e00-\u9fa5]+|[^a-zA-Z0-9\u4e00-\u9fa5]+$/g, "");
@@ -1244,30 +1251,40 @@ export default class DiaryCopilotPlugin extends Plugin {
   private handleEditorUpdate(update: ViewUpdate) {
     this.currentActiveEditorView = update.view;
 
-    // Selection popover lookup trigger (works across notes when enabled)
-    if (this.settings.enableSelectionLookup && update.selectionSet) {
+    // Selection tracking & popover lookup/proofread trigger (works across notes; supports words, phrases, sentences, & paragraphs up to 2000 chars)
+    if (update.selectionSet) {
       const sel = update.view.state.selection.main;
       if (!sel.empty) {
-        const from = sel.from;
-        const to = sel.to;
-        if (to - from <= 350) {
-          const selectedText = update.view.state.sliceDoc(from, to).trim();
-          this.lastSelectedText = selectedText;
-          this.lastSelectedRange = { from, to };
-          this.lastSelectedTime = Date.now();
+        const rawFrom = sel.from;
+        const rawTo = sel.to;
+        if (rawTo - rawFrom <= 2000) {
+          const rawSlice = update.view.state.sliceDoc(rawFrom, rawTo);
+          const selectedText = rawSlice.trim();
+          if (selectedText.length > 0) {
+            const leadingWs = rawSlice.length - rawSlice.trimStart().length;
+            const trailingWs = rawSlice.length - rawSlice.trimEnd().length;
+            const trimmedFrom = rawFrom + leadingWs;
+            const trimmedTo = Math.max(trimmedFrom, rawTo - trailingWs);
 
-          const cleanText = selectedText.replace(/^[^a-zA-Z0-9\u4e00-\u9fa5]+|[^a-zA-Z0-9\u4e00-\u9fa5]+$/g, "");
-          if (cleanText.length > 0) {
-            const startCoords = update.view.coordsAtPos(from);
-            const endCoords = update.view.coordsAtPos(to);
-            if (startCoords && endCoords) {
-              const rect = {
-                left: Math.min(startCoords.left, endCoords.left),
-                top: Math.min(startCoords.top, endCoords.top),
-                right: Math.max(startCoords.right, endCoords.right),
-                bottom: Math.max(startCoords.bottom, endCoords.bottom),
-              };
-              this.selectionPopover?.handleSelection(cleanText, rect);
+            this.lastSelectedText = selectedText;
+            this.lastSelectedRange = { from: trimmedFrom, to: trimmedTo };
+            this.lastSelectedTime = Date.now();
+
+            if (this.settings.enableSelectionLookup) {
+              const startCoords = update.view.coordsAtPos(trimmedFrom);
+              const endCoords = update.view.coordsAtPos(trimmedTo);
+              if (startCoords && endCoords) {
+                const rect = {
+                  left: Math.min(startCoords.left, endCoords.left),
+                  top: Math.min(startCoords.top, endCoords.top),
+                  right: Math.max(startCoords.right, endCoords.right),
+                  bottom: Math.max(startCoords.bottom, endCoords.bottom),
+                };
+                this.selectionPopover?.handleSelection(selectedText, rect, false, {
+                  from: trimmedFrom,
+                  to: trimmedTo,
+                });
+              }
             }
           }
         }
@@ -1378,16 +1395,77 @@ export default class DiaryCopilotPlugin extends Plugin {
     this.lastPolishCursor = -1;
   }
 
-  private isEnglishPolishTarget(text: string): boolean {
+  private isEnglishPolishTarget(text: string, isExplicitSelection = false): boolean {
     const asciiLetters = (text.match(/[a-zA-Z]/g) || []).length;
     const cjkChars = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+    if (isExplicitSelection) {
+      // Allow even short English words/prepositions/articles (e.g. "a", "in", "on", "to") when explicitly highlighted!
+      if (asciiLetters < 1) return false;
+      if (cjkChars === 0) return true;
+      return asciiLetters >= cjkChars * 4;
+    }
     if (asciiLetters < 3) return false;
     if (cjkChars === 0) return true;
     return asciiLetters >= cjkChars * 4;
   }
 
-  async handlePolishSentence(explicitText?: string) {
+  private detectSelectionScope(
+    selectedText: string,
+    docText: string,
+    from: number,
+    to: number
+  ): "fragment" | "sentence" | "paragraph" {
+    const trimmed = selectedText.trim();
+    // 1. Multi-line selection -> paragraph
+    if (trimmed.includes("\n")) {
+      return "paragraph";
+    }
+    // 2. Multiple sentences inside selection (internal sentence-ending punctuation followed by more text) -> paragraph
+    const withoutTrailingPunct = trimmed.replace(/[.!?。！？]+$/, "");
+    if (/[.!?。！？]\s+\S/.test(withoutTrailingPunct) || /[。！？]\S/.test(withoutTrailingPunct)) {
+      return "paragraph";
+    }
+
+    // 3. Check if selection is only a partial word/phrase inside a longer sentence
+    const lineStart = docText.lastIndexOf("\n", Math.max(0, from - 1)) + 1;
+    const nextNl = docText.indexOf("\n", to);
+    const lineEnd = nextNl === -1 ? docText.length : nextNl;
+
+    const beforeOnLine = docText.slice(lineStart, from).trimEnd();
+    const afterOnLine = docText.slice(to, lineEnd).trimStart();
+
+    const startsAtSentenceBoundary =
+      beforeOnLine.length === 0 || /[.!?。！？]$/.test(beforeOnLine);
+    const endsAtSentenceBoundary =
+      afterOnLine.length === 0 ||
+      /[.!?。！？]$/.test(trimmed) ||
+      /^[.!?。！？]/.test(afterOnLine);
+
+    if (!startsAtSentenceBoundary || !endsAtSentenceBoundary) {
+      return "fragment";
+    }
+
+    // Short word/phrase without terminal punctuation is treated as a fragment
+    const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+    if (wordCount <= 3 && !/[.!?。！？]$/.test(trimmed)) {
+      return "fragment";
+    }
+
+    return "sentence";
+  }
+
+  private buildMarkedContext(docText: string, from: number, to: number): string {
+    const start = Math.max(0, from - 180);
+    const end = Math.min(docText.length, to + 180);
+    const before = docText.slice(start, from);
+    const selected = docText.slice(from, to);
+    const after = docText.slice(to, end);
+    return `${before}[[${selected}]]${after}`;
+  }
+
+  async handlePolishSentence(explicitText?: string, explicitRange?: { from: number; to: number }) {
     this.commitReplaceState();
+    this.selectionPopover?.hide();
     const activeMarkdownView = this.getActiveMarkdownView();
     if (!activeMarkdownView || !activeMarkdownView.file) {
       new Notice("請先在筆記編輯器內操作");
@@ -1413,37 +1491,62 @@ export default class DiaryCopilotPlugin extends Plugin {
     const cursor = editor.posToOffset(editor.getCursor());
 
     let target: SentenceToPolish | null = null;
-    let polishScope: "sentence" | "paragraph" = "sentence";
+    let polishScope: "fragment" | "sentence" | "paragraph" = "sentence";
+    let isExplicitSelection = false;
 
     if (explicitText && explicitText.trim().length > 0) {
+      isExplicitSelection = true;
       const trimmed = explicitText.trim();
-      const loc = this.locateDocText(trimmed);
+      let from = cursor;
+      let to = cursor + trimmed.length;
+      if (
+        explicitRange &&
+        explicitRange.from >= 0 &&
+        explicitRange.to <= docText.length &&
+        explicitRange.to > explicitRange.from &&
+        docText.slice(explicitRange.from, explicitRange.to).trim() === trimmed
+      ) {
+        from = explicitRange.from;
+        to = explicitRange.to;
+      } else {
+        const loc = this.locateDocText(trimmed);
+        if (loc) {
+          from = loc.from;
+          to = loc.to;
+        }
+      }
+      polishScope = this.detectSelectionScope(trimmed, docText, from, to);
       target = {
         sentence: trimmed,
-        from: loc ? loc.from : cursor,
-        to: loc ? loc.to : cursor + trimmed.length,
-        surroundingContext: docText.slice(Math.max(0, cursor - 100), Math.min(docText.length, cursor + 100)),
+        from,
+        to,
+        surroundingContext: docText.slice(Math.max(0, from - 180), Math.min(docText.length, to + 180)),
       };
-      this.lastPolishScope = "sentence";
-      this.lastPolishSentenceRange = { from: target.from, to: target.to };
+      this.lastPolishScope = polishScope === "paragraph" ? "paragraph" : "sentence";
+      this.lastPolishSentenceRange = { from, to };
       this.lastPolishParagraphRange = null;
       this.lastPolishCursor = cursor;
       this.lastPolishFilePath = filePath;
     } else {
       // 1. Prefer user's active editor selection if available
-      const selectedText = editor.getSelection();
-      if (selectedText && selectedText.trim().length > 0) {
-        const fromPos = editor.getCursor("from");
-        const toPos = editor.getCursor("to");
-        const fromOffset = editor.posToOffset(fromPos);
-        const toOffset = editor.posToOffset(toPos);
+      const rawSelectedText = editor.getSelection();
+      if (rawSelectedText && rawSelectedText.trim().length > 0) {
+        isExplicitSelection = true;
+        const rawFrom = editor.posToOffset(editor.getCursor("from"));
+        const rawTo = editor.posToOffset(editor.getCursor("to"));
+        const leadingWs = rawSelectedText.length - rawSelectedText.trimStart().length;
+        const trailingWs = rawSelectedText.length - rawSelectedText.trimEnd().length;
+        const fromOffset = rawFrom + leadingWs;
+        const toOffset = Math.max(fromOffset, rawTo - trailingWs);
+        const trimmed = rawSelectedText.trim();
+        polishScope = this.detectSelectionScope(trimmed, docText, fromOffset, toOffset);
         target = {
-          sentence: selectedText.trim(),
+          sentence: trimmed,
           from: fromOffset,
           to: toOffset,
-          surroundingContext: docText.slice(Math.max(0, fromOffset - 100), Math.min(docText.length, toOffset + 100)),
+          surroundingContext: docText.slice(Math.max(0, fromOffset - 180), Math.min(docText.length, toOffset + 180)),
         };
-        this.lastPolishScope = "sentence";
+        this.lastPolishScope = polishScope === "paragraph" ? "paragraph" : "sentence";
         this.lastPolishSentenceRange = { from: fromOffset, to: toOffset };
         this.lastPolishParagraphRange = null;
         this.lastPolishCursor = cursor;
@@ -1454,16 +1557,19 @@ export default class DiaryCopilotPlugin extends Plugin {
         Date.now() - this.lastSelectedTime < 10000 &&
         this.lastSelectedRange
       ) {
-        // Fallback: user selected a sentence on mobile, but touching the panel dropped the native selection
+        // Fallback: user selected text on mobile, but touching the panel dropped the native selection
+        isExplicitSelection = true;
         const from = this.lastSelectedRange.from;
         const to = this.lastSelectedRange.to;
+        const trimmed = this.lastSelectedText.trim();
+        polishScope = this.detectSelectionScope(trimmed, docText, from, to);
         target = {
-          sentence: this.lastSelectedText,
+          sentence: trimmed,
           from,
           to,
-          surroundingContext: docText.slice(Math.max(0, from - 100), Math.min(docText.length, to + 100)),
+          surroundingContext: docText.slice(Math.max(0, from - 180), Math.min(docText.length, to + 180)),
         };
-        this.lastPolishScope = "sentence";
+        this.lastPolishScope = polishScope === "paragraph" ? "paragraph" : "sentence";
         this.lastPolishSentenceRange = { from, to };
         this.lastPolishParagraphRange = null;
         this.lastPolishCursor = cursor;
@@ -1517,11 +1623,13 @@ export default class DiaryCopilotPlugin extends Plugin {
     this.currentInquiryItem = null;
     this.cardPanel?.clearPinnedInquiry();
 
-    const isEnglishTarget = this.isEnglishPolishTarget(target.sentence);
+    const isEnglishTarget = this.isEnglishPolishTarget(target.sentence, isExplicitSelection);
     const loadingText =
-      polishScope === "paragraph"
-        ? (isEnglishTarget ? "📄 正在進行原段微調與整段語流潤色..." : "📄 正在為您重塑整段語流與銜接...")
-        : (isEnglishTarget ? "🩹 正在進行原句微調與 4 種地道改寫..." : "✨ 正在為您構思 4 種更地道優雅的單句表達...");
+      polishScope === "fragment"
+        ? (isEnglishTarget ? "🩹 正在針對選取字詞進行精準微調與替換建議..." : "✨ 正在構思選取片段的地道替換...")
+        : polishScope === "paragraph"
+          ? (isEnglishTarget ? "📄 正在進行原段微調與整段語流潤色..." : "📄 正在為您重塑整段語流與銜接...")
+          : (isEnglishTarget ? "🩹 正在進行原句微調與 4 種地道改寫..." : "✨ 正在為您構思 4 種更地道優雅的單句表達...");
     this.cardPanel?.setLoading(loadingText);
     this.clearGhostText();
 
@@ -1532,6 +1640,7 @@ export default class DiaryCopilotPlugin extends Plugin {
       const userPrompt = buildPolishUserPrompt({
         targetSentence: target.sentence,
         surroundingContext: target.surroundingContext,
+        markedContext: polishScope === "fragment" ? this.buildMarkedContext(docText, target.from, target.to) : undefined,
         englishLevel: this.settings.englishLevel,
         tone: this.settings.diaryTone,
         scope: polishScope,
@@ -1553,7 +1662,12 @@ export default class DiaryCopilotPlugin extends Plugin {
       }
 
       const parsed = JSON.parse(cleaned);
-      const label = polishScope === "paragraph" ? "消除 (整段)" : "消除 (單句)";
+      const label =
+        polishScope === "fragment"
+          ? "消除 (選詞)"
+          : polishScope === "paragraph"
+            ? "消除 (整段)"
+            : "消除 (單句)";
       const proofreadText = isEnglishTarget && typeof parsed.proofread === "string" && parsed.proofread.trim().length > 0
         ? parsed.proofread.trim()
         : null;
@@ -2020,9 +2134,13 @@ export default class DiaryCopilotPlugin extends Plugin {
     let to = -1;
 
     // Replacement should ONLY occur in 3 specific situations:
-    // 1. In Polish Mode: replacing the specific sentence that was polished
+    // 1. In Polish Mode: replacing the specific fragment/sentence/paragraph that was polished
     if (this.isPolishMode && this.currentPolishItem) {
-      const polishSource = this.currentPolishItem.translationSource?.trim();
+      const polishSource = (
+        this.currentPolishItem.originalEnglishText ||
+        this.currentPolishItem.translationSource?.replace(/^消除\s*\([^)]+\):\s*/, "") ||
+        ""
+      ).trim();
       const pRange = this.currentPolishItem.sourceRange;
 
       if (pRange) {

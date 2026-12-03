@@ -1767,6 +1767,29 @@ body.has-diary-copilot-active.is-mobile .mobile-navbar {
   border-left: 1px solid var(--background-modifier-border);
 }
 
+.diary-copilot-selection-popover .popover-polish-btn {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 8px;
+  color: var(--text-normal);
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.6);
+  border-radius: 5px;
+  cursor: pointer;
+  line-height: 1.2;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.diary-copilot-selection-popover .popover-polish-btn:hover {
+  background-color: #10b981;
+  color: #ffffff;
+  border-color: #10b981;
+}
+
 .diary-copilot-selection-popover .popover-speak-btn {
   font-size: 13.5px;
   padding: 3px 6px;
