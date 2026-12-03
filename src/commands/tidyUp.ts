@@ -307,21 +307,18 @@ export async function tidyUpTodayDiary(
     const targetFolder = parentFolder || diaryFolder;
 
     // 1. Ensure .drafts folder exists and backup raw draft
+    // NOTE: Obsidian does NOT index hidden dot-folders (.drafts) into getAbstractFileByPath(),
+    // so vault.create() would throw "File already exists." on any second run!
+    // Using vault.adapter.write() reliably creates or overwrites hidden backup files on both desktop & mobile.
     const draftsFolder = targetFolder ? `${targetFolder}/.drafts` : ".drafts";
-    if (!app.vault.getAbstractFileByPath(draftsFolder)) {
-      try {
-        await app.vault.createFolder(draftsFolder);
-      } catch {
-        // Ignored if already exists
-      }
-    }
-
     const backupPath = `${draftsFolder}/${file.basename}.md`;
-    const existingBackup = app.vault.getAbstractFileByPath(backupPath);
-    if (existingBackup instanceof TFile) {
-      await app.vault.modify(existingBackup, rawDoc);
-    } else {
-      await app.vault.create(backupPath, rawDoc);
+    try {
+      if (!(await app.vault.adapter.exists(draftsFolder))) {
+        await app.vault.adapter.mkdir(draftsFolder);
+      }
+      await app.vault.adapter.write(backupPath, rawDoc);
+    } catch (backupErr) {
+      console.warn("[Diary Copilot] Draft backup warning (non-fatal):", backupErr);
     }
 
     // Extract or retain title, date, and creation date properties
@@ -636,8 +633,18 @@ async function updateExpressionsHub(
   const newSection = `## [[${todayDate}]]\n${expressionsLines.trim()}`;
 
   const hubFile = app.vault.getAbstractFileByPath(hubPath);
-  if (hubFile instanceof TFile) {
-    const existingContent = await app.vault.read(hubFile);
+  const hubExistsOnDisk = !hubFile && (await app.vault.adapter.exists(hubPath));
+  if (hubFile instanceof TFile || hubExistsOnDisk) {
+    const existingContent = hubFile instanceof TFile
+      ? await app.vault.read(hubFile)
+      : await app.vault.adapter.read(hubPath);
+    const saveHub = async (contentToWrite: string) => {
+      if (hubFile instanceof TFile) {
+        await app.vault.modify(hubFile, contentToWrite);
+      } else {
+        await app.vault.adapter.write(hubPath, contentToWrite);
+      }
+    };
     // Regex for matching existing date section: e.g. "## [[2026-11-13]]" or "## 2026-11-13"
     const sectionPattern = new RegExp(`##\\s+(\\[\\[)?${todayDate}(\\]\\])?[\\s\\S]*?(?=\\n##\\s+|$)`, "i");
 
@@ -663,7 +670,7 @@ async function updateExpressionsHub(
         replacementSection = `## [[${todayDate}]]\n${mergedBullets.join("\n")}`;
       }
       const updatedContent = existingContent.replace(sectionPattern, replacementSection);
-      await app.vault.modify(hubFile, updatedContent);
+      await saveHub(updatedContent);
     } else {
       // Find divider "---" to insert right below header
       const dividerIndex = existingContent.indexOf("---");
@@ -673,10 +680,10 @@ async function updateExpressionsHub(
           existingContent.slice(0, afterDivider) +
           `\n\n${newSection}\n` +
           existingContent.slice(afterDivider);
-        await app.vault.modify(hubFile, updatedContent);
+        await saveHub(updatedContent);
       } else {
         const updatedContent = `${existingContent.trim()}\n\n---\n\n${newSection}\n`;
-        await app.vault.modify(hubFile, updatedContent);
+        await saveHub(updatedContent);
       }
     }
   } else {
@@ -689,6 +696,10 @@ async function updateExpressionsHub(
 
 ${newSection}
 `;
-    await app.vault.create(hubPath, initialContent);
+    try {
+      await app.vault.create(hubPath, initialContent);
+    } catch {
+      await app.vault.adapter.write(hubPath, initialContent);
+    }
   }
 }
