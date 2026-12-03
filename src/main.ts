@@ -1247,7 +1247,7 @@ export default class DiaryCopilotPlugin extends Plugin {
       return;
     }
 
-    new ShadowingPrepModal(this.app, this, rawDraft, file, existingEnglish).open();
+    new ShadowingPrepModal(this.app, this, rawDraft, file, existingEnglish, content).open();
   }
 
   private handleEditorUpdate(update: ViewUpdate) {

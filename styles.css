@@ -3057,12 +3057,137 @@ body.is-mobile .diary-copilot-panel.is-collapsed .diary-copilot-header-row-1 {
 
 .shadowing-prep-desc {
   font-size: var(--shadowing-prep-font-size, 14px) !important;
-  margin-bottom: 18px;
-  line-height: 1.6;
+  margin-bottom: 12px;
+  line-height: 1.55;
   color: var(--text-muted);
   word-break: break-word !important;
   overflow-wrap: break-word !important;
   white-space: normal !important;
+}
+
+.shadowing-prep-sections-box {
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shadowing-prep-sections-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.shadowing-prep-sections-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.shadowing-prep-quick-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.shadowing-prep-mini-btn {
+  padding: 2px 8px !important;
+  height: 24px !important;
+  min-height: 24px !important;
+  font-size: 11.5px !important;
+  border-radius: 6px !important;
+  background: var(--background-primary) !important;
+  border: 1px solid var(--background-modifier-border) !important;
+  color: var(--text-muted) !important;
+  cursor: pointer;
+}
+
+.shadowing-prep-mini-btn:hover {
+  border-color: var(--interactive-accent) !important;
+  color: var(--text-normal) !important;
+}
+
+.shadowing-prep-sections-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 210px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.shadowing-prep-section-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.shadowing-prep-section-row:hover {
+  border-color: var(--interactive-accent);
+  background: var(--background-secondary-alt);
+}
+
+.shadowing-prep-section-cb {
+  margin: 0 !important;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.shadowing-prep-section-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shadowing-prep-section-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.shadowing-prep-section-badge.is-new {
+  background: rgba(16, 185, 129, 0.18);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+}
+
+.shadowing-prep-section-badge.is-tidied {
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.shadowing-prep-section-meta {
+  font-size: 11px;
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.diary-copilot-prep-tidy-btn:disabled,
+.diary-copilot-prep-raw-btn:disabled {
+  opacity: 0.45 !important;
+  cursor: not-allowed !important;
+  transform: none !important;
 }
 
 .shadowing-prep-btn-col {

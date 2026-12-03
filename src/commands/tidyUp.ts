@@ -5,6 +5,172 @@ import { FullTextShadowingModal } from "../ui/fullTextShadowingModal";
 
 const SYSTEM_H2_END = "(?=\\n##\\s+(?:English|撰寫初稿|中文原稿|中文對照|Today's expressions)\\s*(?:\\n|$)|$)";
 
+export interface TidySectionItem {
+  id: string;
+  title: string;
+  rawMarkdown: string;
+  source: "uncompiled" | "tidied";
+  charCount: number;
+  englishSection?: string;
+  chineseSection?: string;
+}
+
+export interface ParsedTidyDocument {
+  hasTidiedTemplate: boolean;
+  sections: TidySectionItem[];
+  existingEnglishBlock: string;
+  existingDraftBlock: string;
+  existingChineseBlock: string;
+  existingExpressionsBlock: string;
+}
+
+/**
+ * Split a Markdown block by its highest heading level (#, ##, or ###),
+ * keeping sub-headings nested inside their parent section.
+ */
+function splitByTopHeading(block: string): Array<{ title: string; markdown: string }> {
+  const trimmed = block.trim();
+  if (!trimmed) return [];
+
+  const lines = trimmed.split("\n");
+  let minLevel = 7;
+  for (const line of lines) {
+    const m = line.match(/^(#{1,3})\s+\S/);
+    if (m) {
+      minLevel = Math.min(minLevel, m[1].length);
+    }
+  }
+
+  // No headings at all -> single section
+  if (minLevel > 3) {
+    return [{ title: "全文內容", markdown: trimmed }];
+  }
+
+  const splitRe = new RegExp(`^#{${minLevel}}\\s+(.+)$`);
+  const chunks: Array<{ title: string; lines: string[] }> = [];
+  let currentTitle = "導言／前言";
+  let currentLines: string[] = [];
+
+  for (const line of lines) {
+    const m = line.match(splitRe);
+    if (m) {
+      if (currentLines.join("\n").trim().length > 0) {
+        chunks.push({ title: currentTitle, lines: currentLines });
+      }
+      currentTitle = m[1].replace(/[*_#`]/g, "").trim();
+      currentLines = [line];
+    } else {
+      currentLines.push(line);
+    }
+  }
+  if (currentLines.join("\n").trim().length > 0) {
+    chunks.push({ title: currentTitle, lines: currentLines });
+  }
+
+  return chunks
+    .map((c) => ({ title: c.title, markdown: c.lines.join("\n").trim() }))
+    .filter((c) => c.markdown.length > 0);
+}
+
+function stripBlindSpotFooter(text: string): string {
+  return text
+    .replace(/\n*### 💡 (?:口說與寫作初稿盲點替換紀錄|初稿盲點替換紀錄|初稿表達升級|核心表達升級)[\s\S]*$/, "")
+    .replace(/\n*> 💡 寫作時替換之初稿片段[\s\S]*$/, "")
+    .trim();
+}
+
+/**
+ * Parse a diary note into selectable heading sections (both uncompiled drafts and already-tidied sections).
+ */
+export function extractTidySections(rawDoc: string, basename: string, noteTitle = ""): ParsedTidyDocument {
+  const bodyNoFm = rawDoc.replace(/^---[\s\S]*?\n---\s*/, "");
+  const effectiveTitle = noteTitle || basename;
+
+  const englishHeaderMatch = bodyNoFm.match(/(?:^|\n)(##\s+English\s*\n)/i);
+  if (!englishHeaderMatch || englishHeaderMatch.index === undefined) {
+    // Untidied note: everything is uncompiled
+    let cleaned = stripBlindSpotFooter(bodyNoFm.trim());
+    cleaned = stripDocTitleHeadingOnly(cleaned, basename, effectiveTitle).trim();
+    const parts = splitByTopHeading(cleaned);
+    const sections: TidySectionItem[] = parts.map((p, idx) => ({
+      id: `uncompiled-${idx}`,
+      title: p.title,
+      rawMarkdown: p.markdown,
+      source: "uncompiled",
+      charCount: p.markdown.replace(/^#{1,6}\s+[^\n]*\n?/, "").trim().length,
+    }));
+    return {
+      hasTidiedTemplate: false,
+      sections,
+      existingEnglishBlock: "",
+      existingDraftBlock: "",
+      existingChineseBlock: "",
+      existingExpressionsBlock: "",
+    };
+  }
+
+  // Already has ## English template
+  const prefixRaw = bodyNoFm
+    .slice(0, englishHeaderMatch.index)
+    .replace(/\n*---\s*$/, "")
+    .trim();
+  const prefixCleaned = stripDocTitleHeadingOnly(prefixRaw, basename, effectiveTitle).trim();
+
+  const existingEnglishRegex = new RegExp(`##\\s+English\\s*\\n([\\s\\S]*?)${SYSTEM_H2_END}`, "i");
+  const existingDraftRegex = new RegExp(`##\\s+(?:撰寫初稿|中文原稿)\\s*\\n([\\s\\S]*?)${SYSTEM_H2_END}`);
+  const existingChineseRegex = new RegExp(`##\\s+中文對照\\s*\\n([\\s\\S]*?)${SYSTEM_H2_END}`);
+  const existingExpRegex = new RegExp(`##\\s+Today's expressions\\s*\\n([\\s\\S]*?)(?=\\n>\\s*📖|$)`, "i");
+
+  const existingEnglishBlock = (bodyNoFm.match(existingEnglishRegex)?.[1] || "").trim();
+  const existingDraftBlock = stripBlindSpotFooter(bodyNoFm.match(existingDraftRegex)?.[1] || "");
+  const existingChineseBlock = (bodyNoFm.match(existingChineseRegex)?.[1] || "").trim();
+  const existingExpressionsBlock = (bodyNoFm.match(existingExpRegex)?.[1] || "").trim();
+
+  const sections: TidySectionItem[] = [];
+
+  // 1. Uncompiled sections sitting at the top (left unchecked previously or newly written)
+  if (prefixCleaned.length > 0) {
+    const uncompiledParts = splitByTopHeading(prefixCleaned);
+    uncompiledParts.forEach((p, idx) => {
+      sections.push({
+        id: `uncompiled-${idx}`,
+        title: p.title,
+        rawMarkdown: p.markdown,
+        source: "uncompiled",
+        charCount: p.markdown.replace(/^#{1,6}\s+[^\n]*\n?/, "").trim().length,
+      });
+    });
+  }
+
+  // 2. Already-tidied sections (from ## 撰寫初稿, paired with ## English and ## 中文對照)
+  const draftSourceForTidied = existingDraftBlock || existingEnglishBlock;
+  if (draftSourceForTidied) {
+    const tidiedParts = splitByTopHeading(draftSourceForTidied);
+    const engParts = splitByTopHeading(existingEnglishBlock);
+    const zhParts = splitByTopHeading(existingChineseBlock);
+    tidiedParts.forEach((p, idx) => {
+      sections.push({
+        id: `tidied-${idx}`,
+        title: p.title,
+        rawMarkdown: p.markdown,
+        source: "tidied",
+        charCount: p.markdown.replace(/^#{1,6}\s+[^\n]*\n?/, "").trim().length,
+        englishSection: engParts[idx]?.markdown,
+        chineseSection: zhParts[idx]?.markdown,
+      });
+    });
+  }
+
+  return {
+    hasTidiedTemplate: true,
+    sections,
+    existingEnglishBlock,
+    existingDraftBlock,
+    existingChineseBlock,
+    existingExpressionsBlock,
+  };
+}
+
 /**
  * Normalize user Markdown headings (# / ## / ###) so they nest cleanly as ### (or ####)
  * inside the fixed ## English / ## 撰寫初稿 / ## 中文對照 template containers.
@@ -105,7 +271,11 @@ function parseTidyJsonSafe(responseText: string): any {
   return JSON.parse(noTrailingCommas);
 }
 
-export async function tidyUpTodayDiary(app: App, plugin: DiaryCopilotPlugin) {
+export async function tidyUpTodayDiary(
+  app: App,
+  plugin: DiaryCopilotPlugin,
+  selectedSectionIds?: string[]
+) {
   const activeView = app.workspace.getActiveViewOfType(MarkdownView);
   if (!activeView || !activeView.file) {
     new Notice("請先在日記檔案中執行此指令。");
@@ -188,40 +358,43 @@ export async function tidyUpTodayDiary(app: App, plugin: DiaryCopilotPlugin) {
       createdDateStr = `${cDate.getFullYear()}-${pad(cDate.getMonth() + 1)}-${pad(cDate.getDate())} ${pad(cDate.getHours())}:${pad(cDate.getMinutes())}`;
     }
 
-    // 2. Extract previously saved draft sections if already tidied before
-    let draftTextToProcess = rawDoc;
-    let originalDraftText = rawDoc;
+    // 2. Parse note into heading sections (supporting both full tidy and partial/incremental section tidy)
+    const parsedDoc = extractTidySections(rawDoc, file.basename, noteTitle);
+    const allSections = parsedDoc.sections;
+    const isPartialSelection =
+      Array.isArray(selectedSectionIds) &&
+      selectedSectionIds.length > 0 &&
+      allSections.length > 0 &&
+      selectedSectionIds.length < allSections.length;
 
-    const existingDraftRegex = new RegExp(`##\\s+(?:撰寫初稿|中文原稿)\\s*\\n([\\s\\S]*?)${SYSTEM_H2_END}`);
-    const existingEnglishRegex = new RegExp(`##\\s+English\\s*\\n([\\s\\S]*?)${SYSTEM_H2_END}`, "i");
+    const selectedSet = new Set(
+      Array.isArray(selectedSectionIds) && selectedSectionIds.length > 0
+        ? selectedSectionIds
+        : allSections.map((s) => s.id)
+    );
+    const selectedSections = allSections.filter((s) => selectedSet.has(s.id));
+    const unselectedUncompiled = allSections.filter((s) => s.source === "uncompiled" && !selectedSet.has(s.id));
+    const unselectedTidied = allSections.filter((s) => s.source === "tidied" && !selectedSet.has(s.id));
+    const selectedTidied = selectedSections.filter((s) => s.source === "tidied");
 
-    const existingDraftMatch = rawDoc.match(existingDraftRegex);
-    if (existingDraftMatch && existingDraftMatch[1].trim()) {
-      originalDraftText = existingDraftMatch[1].trim()
-        .replace(/\n*### 💡 (?:口說與寫作初稿盲點替換紀錄|初稿盲點替換紀錄|初稿表達升級|核心表達升級)[\s\S]*$/, "")
-        .replace(/\n*> 💡 寫作時替換之初稿片段[\s\S]*$/, "")
-        .trim();
+    let draftTextToProcess = "";
+    let originalDraftText = "";
+
+    if (selectedSections.length > 0) {
+      originalDraftText = selectedSections.map((s) => s.rawMarkdown).join("\n\n").trim();
       draftTextToProcess = originalDraftText;
     } else {
-      const existingEnglishMatch = rawDoc.match(existingEnglishRegex);
-      if (existingEnglishMatch && existingEnglishMatch[1].trim()) {
-        draftTextToProcess = existingEnglishMatch[1].trim()
-          .replace(/\n*### 💡 (?:口說與寫作初稿盲點替換紀錄|初稿盲點替換紀錄|初稿表達升級|核心表達升級)[\s\S]*$/, "")
-          .replace(/\n*> 💡 寫作時替換之初稿片段[\s\S]*$/, "")
-          .trim();
-      } else {
-        let bodyCleaned = rawDoc
-          .replace(/^---[\s\S]*?\n---\s*/, "")
-          .replace(/\n*### 💡 (?:口說與寫作初稿盲點替換紀錄|初稿盲點替換紀錄|初稿表達升級|核心表達升級)[\s\S]*$/, "")
-          .replace(/\n*> 💡 寫作時替換之初稿片段[\s\S]*$/, "")
-          .trim();
-        // Preserve user topic headings (# / ## / ###); only strip a leading filename/date title
-        bodyCleaned = stripDocTitleHeadingOnly(bodyCleaned, file.basename, noteTitle).trim();
-        if (bodyCleaned) {
-          draftTextToProcess = bodyCleaned;
-          originalDraftText = draftTextToProcess;
-        }
-      }
+      // Fallback when no sections detected
+      let bodyCleaned = stripBlindSpotFooter(rawDoc.replace(/^---[\s\S]*?\n---\s*/, "").trim());
+      bodyCleaned = stripDocTitleHeadingOnly(bodyCleaned, file.basename, noteTitle).trim();
+      draftTextToProcess = bodyCleaned || rawDoc;
+      originalDraftText = draftTextToProcess;
+    }
+
+    if (!draftTextToProcess.trim()) {
+      notice.hide();
+      new Notice("所選章節內容為空，請至少勾選一個有內容的標題。");
+      return;
     }
 
     // 3. Gather today's adoptions and draft snippets
@@ -294,16 +467,56 @@ export async function tidyUpTodayDiary(app: App, plugin: DiaryCopilotPlugin) {
       expressionsMd = "- (今日無特別記錄的新表達)\n";
     }
 
-    const finalEnglish = normalizeSubHeadings((result.english || "").trim());
-    const chineseTranslation = normalizeSubHeadings((result.chinese_translation || result.chinese_original || "").trim());
+    const newEnglish = normalizeSubHeadings((result.english || "").trim());
+    const newChinese = normalizeSubHeadings((result.chinese_translation || result.chinese_original || "").trim());
 
-    // Prepare original draft content (normalize any # / ## user headings to ### so they nest cleanly under ## 撰寫初稿)
-    let draftSectionContent = originalDraftText.replace(/<span style="[^"]*">([\s\S]*?)<\/span>/g, "$1").trim();
-    draftSectionContent = draftSectionContent
-      .replace(/\n*### 💡 (?:口說與寫作初稿盲點替換紀錄|初稿盲點替換紀錄|初稿表達升級|核心表達升級)[\s\S]*$/, "")
-      .replace(/\n*> 💡 寫作時替換之初稿片段[\s\S]*$/, "")
-      .trim();
-    draftSectionContent = normalizeSubHeadings(draftSectionContent);
+    // Prepare selected original draft content (normalize # / ## user headings to ### under ## 撰寫初稿)
+    let newDraftClean = stripBlindSpotFooter(
+      originalDraftText.replace(/<span style="[^"]*">([\s\S]*?)<\/span>/g, "$1").trim()
+    );
+    newDraftClean = normalizeSubHeadings(newDraftClean);
+
+    // Combine with untouched already-tidied sections when performing partial/incremental tidy!
+    let finalEnglish = newEnglish;
+    let chineseTranslation = newChinese;
+    let draftSectionContent = newDraftClean;
+
+    if (isPartialSelection && unselectedTidied.length > 0) {
+      if (selectedTidied.length === 0) {
+        // Pure incremental append: keep existing ## English / ## 撰寫初稿 / ## 中文對照 100% verbatim and append newly tidied sections!
+        finalEnglish = [parsedDoc.existingEnglishBlock, newEnglish].filter(Boolean).join("\n\n").trim();
+        draftSectionContent = [parsedDoc.existingDraftBlock, newDraftClean].filter(Boolean).join("\n\n").trim();
+        chineseTranslation = [parsedDoc.existingChineseBlock, newChinese].filter(Boolean).join("\n\n").trim();
+      } else {
+        // Mixed partial re-tidy: preserve unselected tidied sections + add freshly tidied sections
+        const keptEng = unselectedTidied.map((s) => s.englishSection).filter((x): x is string => !!x);
+        const keptDraft = unselectedTidied.map((s) => normalizeSubHeadings(s.rawMarkdown)).filter(Boolean);
+        const keptZh = unselectedTidied.map((s) => s.chineseSection).filter((x): x is string => !!x);
+        finalEnglish = [...keptEng, newEnglish].filter(Boolean).join("\n\n").trim();
+        draftSectionContent = [...keptDraft, newDraftClean].filter(Boolean).join("\n\n").trim();
+        chineseTranslation = [...keptZh, newChinese].filter(Boolean).join("\n\n").trim();
+      }
+
+      // Merge existing expressions with newly discovered expressions (deduplicated)
+      if (parsedDoc.existingExpressionsBlock && !parsedDoc.existingExpressionsBlock.includes("今日無特別記錄的新表達")) {
+        const existingLines = parsedDoc.existingExpressionsBlock
+          .split("\n")
+          .map((l) => l.trim())
+          .filter((l) => l.startsWith("- "));
+        const mergedLines = [...existingLines];
+        const existingLower = new Set(existingLines.map((l) => l.toLowerCase()));
+        for (const exp of expressionsList) {
+          const line = `- **${exp.phrase}** — ${exp.meaning || ""}`;
+          if (!existingLower.has(line.toLowerCase())) {
+            mergedLines.push(line);
+            existingLower.add(line.toLowerCase());
+          }
+        }
+        if (mergedLines.length > 0) {
+          expressionsMd = mergedLines.join("\n") + "\n";
+        }
+      }
+    }
 
     // Gather adoptions with source (oral/written blind spots replaced by polished sentences)
     const adoptionsWithSource = todayAdoptions.filter(
@@ -347,6 +560,12 @@ export async function tidyUpTodayDiary(app: App, plugin: DiaryCopilotPlugin) {
       draftSectionContent += `\n\n> 💡 寫作時替換之初稿片段：${uniqueSnippets.join(" · ")}`;
     }
 
+    // Preserve any unchecked uncompiled sections right at the top (above --- and ## English) so user can keep writing & tidy later!
+    const topUncompiledBlock =
+      unselectedUncompiled.length > 0
+        ? `${unselectedUncompiled.map((s) => s.rawMarkdown.trim()).join("\n\n")}\n\n---\n\n`
+        : "";
+
     const finalContent = `---
 title: ${noteTitle}
 date: ${entryDate}
@@ -358,7 +577,7 @@ level: ${plugin.settings.englishLevel}
 related: ${relatedStr}
 ---
 
-## English
+${topUncompiledBlock}## English
 ${finalEnglish}
 
 ## 撰寫初稿
@@ -375,15 +594,20 @@ ${expressionsMd.trim()}
 
     await app.vault.modify(file, finalContent);
 
-    // 7. Update central Expressions.md hub
-    await updateExpressionsHub(app, targetFolder, todayDate, expressionsList);
+    // 7. Update central Expressions.md hub (merge on partial tidy so earlier expressions today are never lost!)
+    await updateExpressionsHub(app, targetFolder, todayDate, expressionsList, isPartialSelection);
 
     notice.hide();
-    new Notice("🎉 今日日記整理完成！已自動同步至 Expressions 表達庫。");
+    new Notice(
+      isPartialSelection
+        ? `🎉 已整理 ${selectedSections.length} 個勾選章節並同步至表達庫！（未勾選章節已完整保留）`
+        : "🎉 今日日記整理完成！已自動同步至 Expressions 表達庫。"
+    );
 
-    // Launch Mode B: Full-Text Shadowing Stage (全篇連續沉浸影子跟讀)
-    if (finalEnglish && finalEnglish.length > 0) {
-      new FullTextShadowingModal(app, plugin, finalEnglish, file).open();
+    // Launch Mode B: Full-Text Shadowing Stage with the freshly tidied sections
+    const shadowingTarget = isPartialSelection ? newEnglish : finalEnglish;
+    if (shadowingTarget && shadowingTarget.length > 0) {
+      new FullTextShadowingModal(app, plugin, shadowingTarget, file).open();
     }
   } catch (err: any) {
     notice.hide();
@@ -395,7 +619,8 @@ async function updateExpressionsHub(
   app: App,
   targetFolder: string,
   todayDate: string,
-  expressions: Array<{ phrase: string; meaning: string }>
+  expressions: Array<{ phrase: string; meaning: string }>,
+  mergeExisting = false
 ) {
   if (!expressions || expressions.length === 0) return;
 
@@ -417,7 +642,27 @@ async function updateExpressionsHub(
     const sectionPattern = new RegExp(`##\\s+(\\[\\[)?${todayDate}(\\]\\])?[\\s\\S]*?(?=\\n##\\s+|$)`, "i");
 
     if (sectionPattern.test(existingContent)) {
-      const updatedContent = existingContent.replace(sectionPattern, newSection);
+      let replacementSection = newSection;
+      if (mergeExisting) {
+        const existingSectionMatch = existingContent.match(sectionPattern)?.[0] || "";
+        const existingBullets = existingSectionMatch
+          .split("\n")
+          .slice(1)
+          .map((l) => l.trim())
+          .filter((l) => l.startsWith("- "));
+        const mergedBullets = [...existingBullets];
+        const seen = new Set(existingBullets.map((l) => l.toLowerCase()));
+        for (const exp of expressions) {
+          if (!exp.phrase) continue;
+          const bullet = `- **${exp.phrase}** — ${exp.meaning || ""}`;
+          if (!seen.has(bullet.toLowerCase())) {
+            mergedBullets.push(bullet);
+            seen.add(bullet.toLowerCase());
+          }
+        }
+        replacementSection = `## [[${todayDate}]]\n${mergedBullets.join("\n")}`;
+      }
+      const updatedContent = existingContent.replace(sectionPattern, replacementSection);
       await app.vault.modify(hubFile, updatedContent);
     } else {
       // Find divider "---" to insert right below header
