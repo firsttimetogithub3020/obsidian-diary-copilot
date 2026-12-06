@@ -64,6 +64,7 @@ export interface InquiryItem {
   openStyle2: string;
   openStyle3: string;
   openStyle4: string;
+  round?: number;
 }
 
 export interface AdoptionRecord {

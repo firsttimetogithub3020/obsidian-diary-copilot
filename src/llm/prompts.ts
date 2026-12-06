@@ -353,7 +353,7 @@ export function buildTidyUserPrompt(input: TidyPromptInput): string {
     : "";
 
   text += `Please process the diary entry into a JSON response with these exact fields:
-1. "english": Polished, natural English final diary text. Correct any spelling/grammar/awkward phrasing, preserve the author's authentic voice and natural sentence flow. Keep the user's genuine sentences without completely rewriting into an unrecognizable long essay.${headingRuleEnglish}
+1. "english": Polished, natural English final diary text. Correct any spelling/grammar/awkward phrasing, preserve the author's authentic voice and natural sentence flow. Keep the user's genuine sentences without completely rewriting into an unrecognizable long essay. If the raw draft contains AI reflection quote lines starting with "> 💬", treat them purely as background context and weave ONLY the author's own reflections/responses into a cohesive first-person English entry (never include the "> 💬" question lines in the final English prose).${headingRuleEnglish}
 2. "chinese_translation": Natural and beautiful Traditional Chinese translation (繁體中文語意對照) of the polished English entry.${headingRuleChinese}
 3. "expressions": A list of 2 to 6 key natural English phrases/idioms/collocations used or relevant to the entry (including adopted ones), each with:
    - "phrase": the English expression (e.g. "pick up [language]", "be left behind", "adopt vs. adapt")
@@ -382,19 +382,32 @@ Output ONLY JSON matching:
   return text;
 }
 
+export interface InquiryTurnHistory {
+  round: number;
+  question: string;
+  userReply?: string;
+}
+
 export interface InquiryPromptInput {
   surroundingContext: string;
   currentSentence: string;
   sectionHeading?: string;
   englishLevel: EnglishLevel;
   tone?: DiaryTone;
+  round?: number;
+  previousTurns?: InquiryTurnHistory[];
+  isChineseDominant?: boolean;
 }
 
 export function buildInquirySystemPrompt(level: EnglishLevel, tone: DiaryTone = "casual"): string {
-  return `You are a perceptive English Writing Coach and Socratic Guide for a personal diary.
-The user wants writing inspiration through guided questioning.
+  return `You are a perceptive, empathetic English Diary Partner and Socratic Guide for a personal journal.
+Your role adapts seamlessly to how the user is writing:
+- When the user is writing a standalone English diary entry: guide them through multi-turn progression (from event -> vivid detail -> emotion -> reflection/closure) so they naturally build a complete, cohesive English diary entry without feeling stuck.
+- When the user just wrote a Chinese reflection/monologue: act as a thoughtful English dialogue partner (leveraging the Foreign Language Effect for calm, detached clarity). Briefly react/acknowledge their core thought in English (4-10 natural words) and ask a fresh, incisive English follow-up question that extends their thinking rather than asking them to translate what they already wrote in Chinese.
+- In multi-turn follow-up rounds (Round 2+): genuinely build on what the user just wrote since the previous round, and NEVER repeat earlier questions.
+
 Your task is to generate:
-1. One closed Yes/No question based on their recent thoughts, along with 4 distinct response options:
+1. One closed Yes/No question (concise, optionally preceded by a very brief 4-8 word natural reaction in Round 2+ or Chinese-to-English dialogue), along with 4 distinct response options:
    - 2 YES options:
      - "yes1": Natural Conversational (日常口語自然回答)
      - "yes2": Detailed & Reflective (細膩反思具體回答)
@@ -410,20 +423,44 @@ Your task is to generate:
 ${getLevelInstructions(level)}
 Writing Tone: ${getToneInstructions(tone)}
 All response options must be written in the first person ("I", "my") suitable to be adopted directly into the user's diary.
+Keep both questions concise and crisp (ideally under 22 words each).
 Output STRICT JSON ONLY.`;
 }
 
 export function buildInquiryUserPrompt(input: InquiryPromptInput): string {
   const headingLine = input.sectionHeading ? `[Current Section / Topic]: ${input.sectionHeading}\n` : "";
+  const roundNum = input.round || 1;
+
+  let historyBlock = "";
+  if (input.previousTurns && input.previousTurns.length > 0) {
+    historyBlock = "\n<dialogue_history>\n";
+    for (const turn of input.previousTurns) {
+      historyBlock += `- Round ${turn.round} AI Question: "${turn.question}"\n`;
+      if (turn.userReply && turn.userReply.trim().length > 0) {
+        historyBlock += `  User's new writing after Round ${turn.round}: "${turn.userReply.trim()}"\n`;
+      }
+    }
+    historyBlock += "</dialogue_history>\n";
+  }
+
+  let modeGuidance = "";
+  if (roundNum > 1) {
+    modeGuidance = `\nThis is Round ${roundNum} of an ongoing multi-turn reflection on this topic. Build directly on the user's latest writing, briefly acknowledge their new insight/detail (4-8 words), and take the thought one layer deeper (e.g. from detail -> underlying feeling -> personal takeaway or closure). Strictly AVOID repeating any question from <dialogue_history>.`;
+  } else if (input.isChineseDominant) {
+    modeGuidance = `\nThe user's current section is written primarily in Chinese. Do NOT ask them to translate their Chinese entry. Instead, respond as a calm, perceptive English dialogue partner: briefly acknowledge the core tension/insight in their Chinese writing (4-8 words) and ask an English question that opens a fresh, detached reflection angle.`;
+  } else {
+    modeGuidance = `\nThe user is writing directly in English (or starting from a section title). Ask a question that helps them naturally expand this standalone English diary entry with vivid detail, honest feeling, or personal reflection.`;
+  }
+
   return `<diary_context>
 ${headingLine}${input.surroundingContext}
 [Recent / Focus sentence or title]: "${input.currentSentence}"
 </diary_context>
-
-Based on this diary context and the author's focus, generate thoughtful questions that genuinely connect with their specific experiences, emotions, or reflections:
+${historyBlock}
+Based on this diary context and the author's focus, generate thoughtful questions that genuinely connect with their specific experiences, emotions, or reflections:${modeGuidance}
 If the user only has a section title and has not written any body content yet, focus specifically on inspiring their first reflections, reasons, or stories for this section title.
-1. One closed Yes/No question with 2 YES answers (yes1, yes2) and 2 NO answers (no1, no2). Provide Traditional Chinese translation for the question ("closedChinese").
-2. One open-ended Wh- question with 4 distinctly styled answers (openStyle1, openStyle2, openStyle3, openStyle4). Provide Traditional Chinese translation for the question ("openChinese").
+1. One closed Yes/No question with 2 YES answers (yes1, yes2) and 2 NO answers (no1, no2). Provide concise Traditional Chinese translation for the question ("closedChinese").
+2. One open-ended Wh- question with 4 distinctly styled answers (openStyle1, openStyle2, openStyle3, openStyle4). Provide concise Traditional Chinese translation for the question ("openChinese").
 
 Output ONLY valid JSON matching this exact structure:
 {

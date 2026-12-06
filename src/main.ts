@@ -42,6 +42,14 @@ export default class DiaryCopilotPlugin extends Plugin {
   private activePolishRequestId = 0;
   private isInquiryMode = false;
   private currentInquiryItem: InquiryItem | null = null;
+  private inquirySession: {
+    filePath: string;
+    sectionHeading: string;
+    round: number;
+    lastSectionSnapshot: string;
+    lastQuestion: string;
+    turns: Array<{ round: number; question: string; userReply?: string }>;
+  } | null = null;
   private manuallyEnabledNotes = new Set<string>();
   private manuallyDisabledNotes = new Set<string>();
   private isCopilotGloballyMuted = false;
@@ -753,6 +761,7 @@ export default class DiaryCopilotPlugin extends Plugin {
       if (isNewView || !this.cardPanel) {
         this.rollbackShadowBackup();
         this.commitReplaceState();
+        this.resetInquirySession();
         this.cardPanel?.destroy();
 
         this.activeView = activeMarkdownView;
@@ -775,6 +784,12 @@ export default class DiaryCopilotPlugin extends Plugin {
           },
           onInquiryRequest: () => {
             this.handleInquiryPrompt();
+          },
+          onInquiryClear: () => {
+            this.resetInquirySession();
+          },
+          onInsertInquiryQuote: (questionText: string) => {
+            this.insertInquiryQuoteIntoEditor(questionText);
           },
           onClose: () => {
             this.rollbackShadowBackup();
@@ -940,6 +955,7 @@ export default class DiaryCopilotPlugin extends Plugin {
       } else if (fileChanged) {
         this.rollbackShadowBackup();
         this.commitReplaceState();
+        this.resetInquirySession();
         this.currentFilePath = activeMarkdownView.file?.path || "";
         this.scheduler.clear();
         this.clearGhostText();
@@ -1706,6 +1722,63 @@ export default class DiaryCopilotPlugin extends Plugin {
     }
   }
 
+  private resetInquirySession() {
+    this.isInquiryMode = false;
+    this.currentInquiryItem = null;
+    this.inquirySession = null;
+  }
+
+  private isChineseDominantContext(text: string): boolean {
+    if (!text) return false;
+    const cjkChars = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+    const asciiLetters = (text.match(/[a-zA-Z]/g) || []).length;
+    return cjkChars >= 6 && cjkChars * 3 > asciiLetters;
+  }
+
+  private extractNewWritingDelta(prevSnapshot: string, currSnapshot: string): string {
+    const prev = (prevSnapshot || "").trim();
+    const curr = (currSnapshot || "").trim();
+    if (!curr || curr === prev) return "";
+    if (prev && curr.startsWith(prev)) {
+      return curr.slice(prev.length).trim();
+    }
+    // Line-based diff fallback: return newly added lines not present in previous snapshot
+    const prevLines = new Set(prev.split("\n").map((l) => l.trim()).filter(Boolean));
+    const addedLines = curr
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !prevLines.has(l) && !l.startsWith("> 💬"));
+    return addedLines.join(" ").trim();
+  }
+
+  private insertInquiryQuoteIntoEditor(questionText: string) {
+    const activeMarkdownView = this.getActiveMarkdownView();
+    if (!activeMarkdownView || !activeMarkdownView.file) return;
+    const editorView = this.getEditorView();
+    if (!editorView) return;
+
+    const cleanQ = questionText.trim();
+    if (!cleanQ) return;
+
+    const doc = editorView.state.doc.toString();
+    const cursor = editorView.state.selection.main.head;
+    const before = doc.slice(0, cursor);
+    const needsLeadingBlank = before.length > 0 && !before.endsWith("\n\n");
+    const prefix = before.length === 0 ? "" : (needsLeadingBlank ? (before.endsWith("\n") ? "\n" : "\n\n") : "");
+    const quoteInsert = `${prefix}> 💬 *${cleanQ}*\n\n`;
+
+    editorView.dispatch({
+      changes: { from: cursor, to: cursor, insert: quoteInsert },
+      selection: { anchor: cursor + quoteInsert.length },
+      userEvent: "input",
+    });
+
+    if (!Platform.isMobile) {
+      activeMarkdownView.editor?.focus();
+    }
+    new Notice("💬 已插入提問引用，可直接於下方撰寫英文回應", 1800);
+  }
+
   async handleInquiryPrompt() {
     this.commitReplaceState();
     const activeMarkdownView = this.getActiveMarkdownView();
@@ -1714,8 +1787,10 @@ export default class DiaryCopilotPlugin extends Plugin {
       return;
     }
 
-    forceDismissSoftKeyboard();
-    this.cardPanel?.dismissSoftKeyboard();
+    if (Platform.isMobile) {
+      forceDismissSoftKeyboard();
+      this.cardPanel?.dismissSoftKeyboard();
+    }
     this.cardPanel?.openCards(true);
 
     if (!this.isEligibleNote(activeMarkdownView.file)) {
@@ -1723,12 +1798,15 @@ export default class DiaryCopilotPlugin extends Plugin {
       this.syncActiveView();
     }
 
+    const filePath = activeMarkdownView.file.path;
     const editor = activeMarkdownView.editor;
     const docText = editor.getValue();
     const cursor = editor.posToOffset(editor.getCursor());
 
     // Scheme C + B: Extract section heading and focus sentence with bulletproof fallback
     const inqContext = extractInquiryContext(docText, cursor);
+    const sectionKey = (inqContext.sectionHeading || "__root__").trim();
+
     if (!inqContext.focusSentence && !inqContext.surroundingContext) {
       // 空白筆記：直接提供啟發性的今日訪談引導問句，讓使用者能看著題目開口說寫第一句話！
       const starterQuestions: InquiryItem[] = [
@@ -1745,6 +1823,7 @@ export default class DiaryCopilotPlugin extends Plugin {
           openStyle2: "What struck me today was how much progress I've made on my personal goals.",
           openStyle3: "I found myself reflecting deeply on my priorities and what truly matters.",
           openStyle4: "Just taking a quiet walk this evening completely cleared my head.",
+          round: 1,
         },
         {
           closedQuestion: "Did someone or something surprise you in a pleasant way today?",
@@ -1759,20 +1838,73 @@ export default class DiaryCopilotPlugin extends Plugin {
           openStyle2: "I had a heartwarming dinner conversation with my family about our plans.",
           openStyle3: "I spent quality time alone, reflecting and organizing my thoughts.",
           openStyle4: "I had a great chat with a mentor that gave me fresh inspiration.",
+          round: 1,
         },
       ];
       const randomStarter = starterQuestions[Math.floor(Math.random() * starterQuestions.length)];
       this.isInquiryMode = true;
       this.resetPolishToggleState();
       this.currentInquiryItem = randomStarter;
+      this.inquirySession = {
+        filePath,
+        sectionHeading: sectionKey,
+        round: 1,
+        lastSectionSnapshot: "",
+        lastQuestion: randomStarter.openQuestion,
+        turns: [],
+      };
       this.cardPanel?.setPinnedInquiry(randomStarter);
       new Notice("💭 已為您開啟今日日記問答引導！請在筆記中回答", 2500);
       return;
     }
 
+    // Section-bound multi-turn dialogue state:
+    // Same file + same # heading -> advance to next round (R2, R3...); different # heading or new session -> reset to R1!
+    const currentSnapshot = inqContext.surroundingContext || inqContext.focusSentence || "";
+    const isContinuingSameSection =
+      !!this.inquirySession &&
+      this.inquirySession.filePath === filePath &&
+      this.inquirySession.sectionHeading === sectionKey;
+
+    let nextRound = 1;
+    let previousTurns: Array<{ round: number; question: string; userReply?: string }> = [];
+
+    if (isContinuingSameSection && this.inquirySession) {
+      const prevQuestion =
+        this.cardPanel?.getActiveInquiryQuestion() ||
+        this.inquirySession.lastQuestion ||
+        this.currentInquiryItem?.openQuestion ||
+        "";
+      const userDelta = this.extractNewWritingDelta(this.inquirySession.lastSectionSnapshot, currentSnapshot);
+      const updatedTurns = [...this.inquirySession.turns];
+      if (prevQuestion) {
+        updatedTurns.push({
+          round: this.inquirySession.round,
+          question: prevQuestion,
+          userReply: userDelta || inqContext.focusSentence,
+        });
+      }
+      // Keep the most recent 4 rounds to stay crisp and focused
+      previousTurns = updatedTurns.slice(-4);
+      nextRound = this.inquirySession.round + 1;
+    } else {
+      // New section or fresh inquiry -> reset session cleanly
+      this.inquirySession = null;
+      nextRound = 1;
+      previousTurns = [];
+    }
+
+    const isChineseDominant = this.isChineseDominantContext(currentSnapshot);
+
     this.isInquiryMode = true;
     this.resetPolishToggleState();
-    this.cardPanel?.setLoading("❓ 正在根據日記內容構思是非與開放式引導問句...");
+    this.cardPanel?.setLoading(
+      nextRound > 1
+        ? `💬 正在根據您的回應構思第 ${nextRound} 輪追問...`
+        : isChineseDominant
+          ? "💬 正在閱讀您的中文反思並構思英文對談追問..."
+          : "❓ 正在根據日記內容構思是非與開放式引導問句..."
+    );
     this.clearGhostText();
 
     try {
@@ -1783,13 +1915,16 @@ export default class DiaryCopilotPlugin extends Plugin {
         sectionHeading: inqContext.sectionHeading,
         englishLevel: this.settings.englishLevel,
         tone: this.settings.diaryTone,
+        round: nextRound,
+        previousTurns,
+        isChineseDominant,
       });
 
       const responseText = await this.llm.complete({
         systemPrompt,
         userPrompt,
         temperature: 0.7,
-        maxOutputTokens: 600,
+        maxOutputTokens: 700,
       });
 
       const parsed = parseInquiryResponse(responseText);
@@ -1797,7 +1932,16 @@ export default class DiaryCopilotPlugin extends Plugin {
         throw new Error("無法解析問句內容");
       }
 
+      parsed.round = nextRound;
       this.currentInquiryItem = parsed;
+      this.inquirySession = {
+        filePath,
+        sectionHeading: sectionKey,
+        round: nextRound,
+        lastSectionSnapshot: currentSnapshot,
+        lastQuestion: parsed.openQuestion || parsed.closedQuestion,
+        turns: previousTurns,
+      };
       this.cardPanel?.setPinnedInquiry(parsed);
       // NOTE: NEVER auto-display ghost text in editor! Keep editor 100% clean.
     } catch (e: any) {

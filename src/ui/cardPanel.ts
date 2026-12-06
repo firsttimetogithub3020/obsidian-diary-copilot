@@ -13,6 +13,8 @@ export interface CardPanelCallbacks {
   getTone?: () => DiaryTone;
   onPolishRequest?: () => void;
   onInquiryRequest?: () => void;
+  onInquiryClear?: () => void;
+  onInsertInquiryQuote?: (questionText: string) => void;
   onClose?: () => void;
   onDirectPaste?: () => void;
   onUnlock?: () => void;
@@ -300,6 +302,13 @@ export class CardPanel {
 
   public hasPinnedInquiry(): boolean {
     return !!this.pinnedInquiryItem;
+  }
+
+  public getActiveInquiryQuestion(): string {
+    if (!this.pinnedInquiryItem) return "";
+    return this.pinnedInquiryCategory === "closed"
+      ? (this.pinnedInquiryItem.closedQuestion || "")
+      : (this.pinnedInquiryItem.openQuestion || "");
   }
 
   private render() {
@@ -1359,12 +1368,39 @@ export class CardPanel {
       e.stopPropagation();
       e.preventDefault();
       this.clearPinnedInquiry();
+      this.callbacks.onInquiryClear?.();
     });
 
-    // Question body
+    // Question body (Zero added buttons: click 💬 R# badge or double-click question text to insert `> 💬` quote into note!)
+    const roundNum = item.round || 1;
     const qBody = stripEl.createDiv({ cls: "diary-copilot-pinned-q-body" });
-    const qTextEl = qBody.createSpan({ cls: "diary-copilot-pinned-q-text", text: `❓ ${qText}` });
+
+    const quoteTriggerEl = qBody.createSpan({
+      cls: "diary-copilot-pinned-q-quote-trigger",
+      text: `💬 R${roundNum} · `,
+      attr: {
+        title: "點擊將此英文提問插入筆記作為引用框 (> 💬)",
+        "aria-label": "點擊將此英文提問插入筆記作為引用框",
+      },
+    });
+    quoteTriggerEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      this.callbacks.onInsertInquiryQuote?.(qText);
+    });
+
+    const qTextEl = qBody.createSpan({
+      cls: "diary-copilot-pinned-q-text",
+      text: qText,
+      attr: { title: "單擊查詞 · 雙擊可將此問題插入筆記引用 (> 💬)" },
+    });
     attachWordLookup(qTextEl, this.callbacks.onWordLookup);
+    qTextEl.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      this.callbacks.onInsertInquiryQuote?.(qText);
+    });
+
     if (qZh) {
       qBody.createSpan({ cls: "diary-copilot-pinned-q-zh", text: ` (${qZh})` });
     }
@@ -1878,18 +1914,22 @@ export class CardPanel {
         this.callbacks.onFullTextShadowingRequest?.();
       });
 
-      // 2. ❓ 提問引導 (F5) - Always visible in Row 1!
+      // 2. ❓ 提問 (F5) -> in-place 💬 追問 (F5) during active multi-turn inquiry (0 added buttons, 0 width increase!)
       if (this.pinnedInquiryItem) {
-        const resumeBtn = this.headerSysEl.createEl("button", {
-          cls: "diary-copilot-action-btn diary-copilot-resume-btn",
-          text: isNarrow ? "✕ 提問" : "✕ 關閉提問",
-          attr: { title: "關閉提問引導，回到一般寫作模式" },
+        const followUpBtn = this.headerSysEl.createEl("button", {
+          cls: "diary-copilot-action-btn diary-copilot-inquiry-btn is-followup-active",
+          text: isNarrow ? "💬 追問" : "💬 追問 (F5)",
+          attr: {
+            "aria-label": "根據您最新的回應繼續進行下一輪追問 (F5)",
+            title: "根據您最新的回應繼續進行下一輪追問 (F5)（關閉請按下方 ✕）",
+          },
         });
-        resumeBtn.addEventListener("click", (e) => {
+        followUpBtn.addEventListener("click", (e) => {
           e.stopPropagation();
           e.preventDefault();
-          this.clearPinnedInquiry();
-          this.callbacks.onDismiss?.();
+          this.dismissSoftKeyboard();
+          this.openCards(true);
+          this.callbacks.onInquiryRequest?.();
         });
       } else {
         const inquiryBtn = this.headerSysEl.createEl("button", {
