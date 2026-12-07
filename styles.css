@@ -3927,6 +3927,200 @@ body.is-mobile .diary-copilot-panel.is-collapsed .diary-copilot-header-row-1 {
   color: rgba(214, 180, 128, 0.85);
 }
 
+/* ==========================================================================
+   Color-Coded English Review Comparison (`## ✍️ 我的英文精修對照`)
+   - 我的原稿: Warm soft rose / terracotta tint + left accent bar
+   - 地道精修: Soft emerald / sage green tint + left accent bar
+   - Word-level diff highlights (del = rose pill, add = emerald pill)
+   ========================================================================== */
+.cm-line.diary-copilot-review-line {
+  border-radius: 0 6px 6px 0;
+  padding: 5px 12px !important;
+  margin-top: 3px !important;
+  margin-bottom: 3px !important;
+  line-height: 1.65 !important;
+}
+
+.cm-line.diary-copilot-review-orig {
+  background-color: rgba(205, 92, 82, 0.068) !important;
+  border-left: 3px solid rgba(205, 92, 82, 0.62) !important;
+}
+
+.cm-line.diary-copilot-review-orig .cm-strong {
+  color: #b5453b !important;
+}
+
+.cm-line.diary-copilot-review-polished {
+  background-color: rgba(46, 152, 102, 0.075) !important;
+  border-left: 3px solid rgba(46, 152, 102, 0.68) !important;
+}
+
+.cm-line.diary-copilot-review-polished .cm-strong {
+  color: #1f7a4f !important;
+}
+
+.cm-line.diary-copilot-review-gloss {
+  background-color: rgba(110, 128, 155, 0.06) !important;
+  border-left: 3px solid rgba(110, 128, 155, 0.45) !important;
+}
+
+.cm-line.diary-copilot-review-note-item .cm-inline-code {
+  background-color: rgba(205, 92, 82, 0.13) !important;
+  color: #a8382e !important;
+  border-radius: 4px;
+  padding: 1px 5px !important;
+}
+
+.cm-line.diary-copilot-review-note-item .cm-strong {
+  background-color: rgba(46, 152, 102, 0.14) !important;
+  color: #186b44 !important;
+  border-radius: 4px;
+  padding: 1px 5px !important;
+}
+
+/* Word-level diff highlight pills (shared across Live Preview & Reading View) */
+.diary-copilot-review-diff-del {
+  background-color: rgba(205, 92, 82, 0.17);
+  color: #9e2f26;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.diary-copilot-review-diff-add {
+  background-color: rgba(46, 152, 102, 0.18);
+  color: #145c39;
+  border-radius: 3px;
+  padding: 0 2px;
+  font-weight: 500;
+}
+
+/* Dark theme overrides (Live Preview + shared word-diff pills) */
+.theme-dark .cm-line.diary-copilot-review-orig {
+  background-color: rgba(235, 118, 108, 0.085) !important;
+  border-left-color: rgba(235, 118, 108, 0.65) !important;
+}
+
+.theme-dark .cm-line.diary-copilot-review-orig .cm-strong {
+  color: #f0958c !important;
+}
+
+.theme-dark .cm-line.diary-copilot-review-polished {
+  background-color: rgba(78, 198, 140, 0.09) !important;
+  border-left-color: rgba(78, 198, 140, 0.68) !important;
+}
+
+.theme-dark .cm-line.diary-copilot-review-polished .cm-strong {
+  color: #72d9a5 !important;
+}
+
+.theme-dark .cm-line.diary-copilot-review-gloss {
+  background-color: rgba(148, 168, 198, 0.075) !important;
+  border-left-color: rgba(148, 168, 198, 0.45) !important;
+}
+
+.theme-dark .cm-line.diary-copilot-review-note-item .cm-inline-code {
+  background-color: rgba(235, 118, 108, 0.18) !important;
+  color: #f5a69e !important;
+}
+
+.theme-dark .cm-line.diary-copilot-review-note-item .cm-strong {
+  background-color: rgba(78, 198, 140, 0.18) !important;
+  color: #7ee3b0 !important;
+}
+
+.theme-dark .diary-copilot-review-diff-del {
+  background-color: rgba(235, 118, 108, 0.22);
+  color: #ffb8b0;
+}
+
+.theme-dark .diary-copilot-review-diff-add {
+  background-color: rgba(78, 198, 140, 0.22);
+  color: #a8f0ca;
+}
+
+/* Reading View parity for `## ✍️ 我的英文精修對照` */
+li.diary-copilot-rv-review-line {
+  list-style: none !important;
+  margin: 6px 0 6px -14px !important;
+  padding: 7px 12px !important;
+  border-radius: 0 6px 6px 0;
+  line-height: 1.65;
+}
+
+li.diary-copilot-rv-review-line::marker {
+  content: "";
+}
+
+li.diary-copilot-rv-review-orig {
+  background-color: rgba(205, 92, 82, 0.068);
+  border-left: 3px solid rgba(205, 92, 82, 0.62);
+}
+
+li.diary-copilot-rv-review-orig > strong {
+  color: #b5453b;
+}
+
+li.diary-copilot-rv-review-polished {
+  background-color: rgba(46, 152, 102, 0.075);
+  border-left: 3px solid rgba(46, 152, 102, 0.68);
+}
+
+li.diary-copilot-rv-review-polished > strong {
+  color: #1f7a4f;
+}
+
+li.diary-copilot-rv-review-gloss {
+  background-color: rgba(110, 128, 155, 0.06);
+  border-left: 3px solid rgba(110, 128, 155, 0.45);
+}
+
+li.diary-copilot-rv-review-note-item code {
+  background-color: rgba(205, 92, 82, 0.13);
+  color: #a8382e;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+li.diary-copilot-rv-review-note-item strong {
+  background-color: rgba(46, 152, 102, 0.14);
+  color: #186b44;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.theme-dark li.diary-copilot-rv-review-orig {
+  background-color: rgba(235, 118, 108, 0.085);
+  border-left-color: rgba(235, 118, 108, 0.65);
+}
+
+.theme-dark li.diary-copilot-rv-review-orig > strong {
+  color: #f0958c;
+}
+
+.theme-dark li.diary-copilot-rv-review-polished {
+  background-color: rgba(78, 198, 140, 0.09);
+  border-left-color: rgba(78, 198, 140, 0.68);
+}
+
+.theme-dark li.diary-copilot-rv-review-polished > strong {
+  color: #72d9a5;
+}
+
+.theme-dark li.diary-copilot-rv-review-gloss {
+  background-color: rgba(148, 168, 198, 0.075);
+  border-left-color: rgba(148, 168, 198, 0.45);
+}
+
+.theme-dark li.diary-copilot-rv-review-note-item code {
+  background-color: rgba(235, 118, 108, 0.18);
+  color: #f5a69e;
+}
+
+.theme-dark li.diary-copilot-rv-review-note-item strong {
+  background-color: rgba(78, 198, 140, 0.18);
+  color: #7ee3b0;
+}
+
 
 
 

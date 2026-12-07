@@ -8,7 +8,7 @@ import { SuggestionScheduler } from "./engine/scheduler";
 import { extractContextFromDoc, extractSentenceToPolish, extractParagraphToPolish, extractInquiryContext } from "./engine/context";
 import { CardPanel, forceDismissSoftKeyboard } from "./ui/cardPanel";
 import { ghostTextField, setGhostTextEffect, draftMarkField, setDraftMarkEffect } from "./ui/ghostText";
-import { afterthoughtDecoPlugin } from "./ui/afterthoughtDeco";
+import { afterthoughtDecoPlugin, computeEnglishWordDiff } from "./ui/afterthoughtDeco";
 import { createDiaryKeymap } from "./ui/keymap";
 import { openTodayDiary } from "./commands/openToday";
 import { tidyUpTodayDiary } from "./commands/tidyUp";
@@ -211,7 +211,8 @@ export default class DiaryCopilotPlugin extends Plugin {
         return;
       }
 
-      // Walk backwards from this block to see if it belongs to a `#### Afterthought` section
+      // Walk backwards from this block to see if it belongs to a `#### Afterthought` section or `## ✍️ 我的英文精修對照`
+      let inReviewSection = false;
       for (let i = targetLine - 1; i >= 0; i--) {
         const l = lines[i].trim();
         if (/^####\s+(?:✦\s*)?Afterthought\s*$/i.test(l)) {
@@ -231,8 +232,110 @@ export default class DiaryCopilotPlugin extends Plugin {
           }
           return;
         }
-        if (/^#{1,4}\s+\S/.test(l) || /^([-*_])\1{2,}$/.test(l)) {
+        if (/^##\s+✍️\s*我的英文精修對照\s*$/.test(l)) {
+          inReviewSection = true;
+          break;
+        }
+        if (/^##\s+\S/.test(l)) {
           return;
+        }
+        if (/^#{1,4}\s+\S/.test(l) || /^([-*_])\1{2,}$/.test(l)) {
+          // Might be a `###` subsection inside `## ✍️ 我的英文精修對照`; keep scanning upward for `## `
+          continue;
+        }
+      }
+
+      if (!inReviewSection) return;
+
+      // Reading View styling for `## ✍️ 我的英文精修對照`: color-coded Original vs. Polished + word-level diff highlights
+      const topLis = Array.from(el.querySelectorAll(":scope > ul > li"));
+      if (topLis.length === 0) return;
+
+      const extractAfterColon = (li: Element): { textNode: Text; prefixLen: number; bodyText: string } | null => {
+        // Expect `<strong>LABEL</strong>：content` as direct children
+        const strong = li.querySelector(":scope > strong");
+        if (!strong) return null;
+        let sibling = strong.nextSibling;
+        while (sibling && sibling.nodeType === Node.TEXT_NODE && !(sibling.textContent || "").trim()) {
+          sibling = sibling.nextSibling;
+        }
+        if (!sibling || sibling.nodeType !== Node.TEXT_NODE) return null;
+        const full = sibling.textContent || "";
+        const colonMatch = full.match(/^[:：]\s*/);
+        if (!colonMatch) return null;
+        return {
+          textNode: sibling as Text,
+          prefixLen: colonMatch[0].length,
+          bodyText: full.slice(colonMatch[0].length),
+        };
+      };
+
+      const applyDiffSpansToTextNode = (
+        textNode: Text,
+        prefixLen: number,
+        bodyText: string,
+        spans: Array<{ start: number; end: number }>,
+        cls: string
+      ) => {
+        if (!spans.length || !textNode.parentNode) return;
+        const frag = document.createDocumentFragment();
+        const full = textNode.textContent || "";
+        frag.appendChild(document.createTextNode(full.slice(0, prefixLen)));
+        let cursorPos = 0;
+        for (const sp of spans) {
+          if (sp.start > cursorPos) {
+            frag.appendChild(document.createTextNode(bodyText.slice(cursorPos, sp.start)));
+          }
+          const spanEl = document.createElement("span");
+          spanEl.className = cls;
+          spanEl.textContent = bodyText.slice(sp.start, sp.end);
+          frag.appendChild(spanEl);
+          cursorPos = sp.end;
+        }
+        if (cursorPos < bodyText.length) {
+          frag.appendChild(document.createTextNode(bodyText.slice(cursorPos)));
+        }
+        textNode.parentNode.replaceChild(frag, textNode);
+      };
+
+      let pendingOrig: { textNode: Text; prefixLen: number; bodyText: string } | null = null;
+      for (const li of topLis) {
+        const strongText = (li.querySelector(":scope > strong")?.textContent || "").trim();
+        if (strongText === "我的原稿") {
+          li.addClass("diary-copilot-rv-review-line", "diary-copilot-rv-review-orig");
+          pendingOrig = extractAfterColon(li);
+        } else if (strongText === "地道精修") {
+          li.addClass("diary-copilot-rv-review-line", "diary-copilot-rv-review-polished");
+          const polInfo = extractAfterColon(li);
+          if (pendingOrig && polInfo && pendingOrig.bodyText.trim() && polInfo.bodyText.trim()) {
+            const diff = computeEnglishWordDiff(pendingOrig.bodyText, polInfo.bodyText);
+            applyDiffSpansToTextNode(
+              pendingOrig.textNode,
+              pendingOrig.prefixLen,
+              pendingOrig.bodyText,
+              diff.delSpans,
+              "diary-copilot-review-diff-del"
+            );
+            applyDiffSpansToTextNode(
+              polInfo.textNode,
+              polInfo.prefixLen,
+              polInfo.bodyText,
+              diff.addSpans,
+              "diary-copilot-review-diff-add"
+            );
+          }
+          pendingOrig = null;
+        } else if (strongText === "中文語意對照") {
+          li.addClass("diary-copilot-rv-review-line", "diary-copilot-rv-review-gloss");
+          pendingOrig = null;
+        } else if (strongText === "修改重點") {
+          li.addClass("diary-copilot-rv-review-notes");
+          li.querySelectorAll("ul > li").forEach((subLi) => {
+            subLi.addClass("diary-copilot-rv-review-note-item");
+          });
+          pendingOrig = null;
+        } else {
+          pendingOrig = null;
         }
       }
     });
