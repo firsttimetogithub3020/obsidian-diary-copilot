@@ -1301,7 +1301,7 @@ export default class DiaryCopilotPlugin extends Plugin {
 
     // Try to find "## English" section (only stop at top-level template ## sections, never cut off ### subheadings!)
     const englishMatch = content.match(
-      /##\s+English\s*\n([\s\S]*?)(?=\n##\s+(?:撰寫初稿|中文原稿|中文對照|Today's expressions)\s*(?:\n|$)|$)/i
+      /##\s+English\s*\n([\s\S]*?)(?=\n##\s+(?:📖\s*日記正文|✍️\s*我的英文精修對照|撰寫初稿|中文原稿|中文對照|Today's expressions)\s*(?:\n|$)|$)/i
     );
     const existingEnglish = englishMatch && englishMatch[1]?.trim() ? englishMatch[1].trim() : null;
 

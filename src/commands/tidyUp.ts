@@ -3,7 +3,10 @@ import type DiaryCopilotPlugin from "../main";
 import { buildTidySystemPrompt, buildTidyUserPrompt } from "../llm/prompts";
 import { FullTextShadowingModal } from "../ui/fullTextShadowingModal";
 
-const SYSTEM_H2_END = "(?=\\n##\\s+(?:English|撰寫初稿|中文原稿|中文對照|Today's expressions)\\s*(?:\\n|$)|$)";
+const SYSTEM_H2_END =
+  "(?=\\n##\\s+(?:📖\\s*日記正文|English|✍️\\s*我的英文精修對照|撰寫初稿|中文原稿|中文對照|Today's expressions)\\s*(?:\\n|$)|$)";
+
+const AFTERTHOUGHT_HEADING_LINE_RE = /^#{1,6}\s+(?:✦\s*)?Afterthought\s*$/i;
 
 export interface TidySectionItem {
   id: string;
@@ -13,6 +16,7 @@ export interface TidySectionItem {
   charCount: number;
   englishSection?: string;
   chineseSection?: string;
+  reviewSection?: string;
 }
 
 export interface ParsedTidyDocument {
@@ -21,6 +25,7 @@ export interface ParsedTidyDocument {
   existingEnglishBlock: string;
   existingDraftBlock: string;
   existingChineseBlock: string;
+  existingReviewBlock: string;
   existingExpressionsBlock: string;
 }
 
@@ -86,8 +91,21 @@ export function extractTidySections(rawDoc: string, basename: string, noteTitle 
   const bodyNoFm = rawDoc.replace(/^---[\s\S]*?\n---\s*/, "");
   const effectiveTitle = noteTitle || basename;
 
+  const diaryHeaderMatch = bodyNoFm.match(/(?:^|\n)(##\s+📖\s*日記正文\s*\n)/);
   const englishHeaderMatch = bodyNoFm.match(/(?:^|\n)(##\s+English\s*\n)/i);
-  if (!englishHeaderMatch || englishHeaderMatch.index === undefined) {
+
+  // Determine the earliest system template section (supports both Template A: `## 📖 日記正文` first, and legacy `## English` first)
+  let firstSysIdx = -1;
+  if (diaryHeaderMatch && diaryHeaderMatch.index !== undefined) {
+    firstSysIdx = diaryHeaderMatch.index;
+  }
+  if (englishHeaderMatch && englishHeaderMatch.index !== undefined) {
+    if (firstSysIdx === -1 || englishHeaderMatch.index < firstSysIdx) {
+      firstSysIdx = englishHeaderMatch.index;
+    }
+  }
+
+  if (firstSysIdx === -1) {
     // Untidied note: everything is uncompiled
     let cleaned = stripBlindSpotFooter(bodyNoFm.trim());
     cleaned = stripDocTitleHeadingOnly(cleaned, basename, effectiveTitle).trim();
@@ -105,35 +123,41 @@ export function extractTidySections(rawDoc: string, basename: string, noteTitle 
       existingEnglishBlock: "",
       existingDraftBlock: "",
       existingChineseBlock: "",
+      existingReviewBlock: "",
       existingExpressionsBlock: "",
     };
   }
 
-  // Already has ## English template
+  // Already has tidied template (Template A or Legacy)
   const prefixRaw = bodyNoFm
-    .slice(0, englishHeaderMatch.index)
+    .slice(0, firstSysIdx)
     .replace(/\n*---\s*$/, "")
     .trim();
   const prefixCleaned = stripDocTitleHeadingOnly(prefixRaw, basename, effectiveTitle).trim();
 
+  const existingDiaryRegex = new RegExp(`##\\s+📖\\s*日記正文\\s*\\n([\\s\\S]*?)${SYSTEM_H2_END}`);
   const existingEnglishRegex = new RegExp(`##\\s+English\\s*\\n([\\s\\S]*?)${SYSTEM_H2_END}`, "i");
   const existingDraftRegex = new RegExp(`##\\s+(?:撰寫初稿|中文原稿)\\s*\\n([\\s\\S]*?)${SYSTEM_H2_END}`);
+  const existingReviewRegex = new RegExp(`##\\s+✍️\\s*我的英文精修對照\\s*\\n([\\s\\S]*?)${SYSTEM_H2_END}`);
   const existingChineseRegex = new RegExp(`##\\s+中文對照\\s*\\n([\\s\\S]*?)${SYSTEM_H2_END}`);
   const existingExpRegex = new RegExp(`##\\s+Today's expressions\\s*\\n([\\s\\S]*?)(?=\\n>\\s*📖|$)`, "i");
 
+  const existingDiaryBlock = stripBlindSpotFooter(bodyNoFm.match(existingDiaryRegex)?.[1] || "");
   const existingEnglishBlock = (bodyNoFm.match(existingEnglishRegex)?.[1] || "").trim();
-  const existingDraftBlock = stripBlindSpotFooter(bodyNoFm.match(existingDraftRegex)?.[1] || "");
+  const legacyDraftBlock = stripBlindSpotFooter(bodyNoFm.match(existingDraftRegex)?.[1] || "");
+  const existingReviewBlock = (bodyNoFm.match(existingReviewRegex)?.[1] || "").trim();
   const existingChineseBlock = (bodyNoFm.match(existingChineseRegex)?.[1] || "").trim();
   const existingExpressionsBlock = (bodyNoFm.match(existingExpRegex)?.[1] || "").trim();
 
   const sections: TidySectionItem[] = [];
+  let uncompiledCounter = 0;
 
-  // 1. Uncompiled sections sitting at the top (left unchecked previously or newly written)
+  // 1. Uncompiled sections sitting at the very top (above `## 📖 日記正文` / `## English`)
   if (prefixCleaned.length > 0) {
     const uncompiledParts = splitByTopHeading(prefixCleaned);
-    uncompiledParts.forEach((p, idx) => {
+    uncompiledParts.forEach((p) => {
       sections.push({
-        id: `uncompiled-${idx}`,
+        id: `uncompiled-${uncompiledCounter++}`,
         title: p.title,
         rawMarkdown: p.markdown,
         source: "uncompiled",
@@ -142,22 +166,45 @@ export function extractTidySections(rawDoc: string, basename: string, noteTitle 
     });
   }
 
-  // 2. Already-tidied sections (from ## 撰寫初稿, paired with ## English and ## 中文對照)
-  const draftSourceForTidied = existingDraftBlock || existingEnglishBlock;
-  if (draftSourceForTidied) {
-    const tidiedParts = splitByTopHeading(draftSourceForTidied);
+  // 2. Sections inside `## 📖 日記正文` (or legacy `## 撰寫初稿`), paired with `## English`
+  //    Bonus: if the user appended brand-new headings at the bottom of `## 📖 日記正文` beyond `engParts.length`,
+  //    automatically treat those extra appended sections as `uncompiled` for seamless incremental tidy!
+  const rawBodySource = existingDiaryBlock || legacyDraftBlock || existingEnglishBlock;
+  const tidiedDraftMarkdowns: string[] = [];
+
+  if (rawBodySource) {
+    const bodyParts = splitByTopHeading(rawBodySource);
     const engParts = splitByTopHeading(existingEnglishBlock);
     const zhParts = splitByTopHeading(existingChineseBlock);
-    tidiedParts.forEach((p, idx) => {
-      sections.push({
-        id: `tidied-${idx}`,
-        title: p.title,
-        rawMarkdown: p.markdown,
-        source: "tidied",
-        charCount: p.markdown.replace(/^#{1,6}\s+[^\n]*\n?/, "").trim().length,
-        englishSection: engParts[idx]?.markdown,
-        chineseSection: zhParts[idx]?.markdown,
-      });
+    const revParts = splitByTopHeading(existingReviewBlock);
+
+    bodyParts.forEach((p, idx) => {
+      const isExtraUncompiledInDiary =
+        !!existingDiaryBlock &&
+        engParts.length > 0 &&
+        idx >= engParts.length;
+
+      if (isExtraUncompiledInDiary) {
+        sections.push({
+          id: `uncompiled-${uncompiledCounter++}`,
+          title: p.title,
+          rawMarkdown: p.markdown,
+          source: "uncompiled",
+          charCount: p.markdown.replace(/^#{1,6}\s+[^\n]*\n?/, "").trim().length,
+        });
+      } else {
+        tidiedDraftMarkdowns.push(p.markdown);
+        sections.push({
+          id: `tidied-${idx}`,
+          title: p.title,
+          rawMarkdown: p.markdown,
+          source: "tidied",
+          charCount: p.markdown.replace(/^#{1,6}\s+[^\n]*\n?/, "").trim().length,
+          englishSection: engParts[idx]?.markdown,
+          chineseSection: zhParts[idx]?.markdown,
+          reviewSection: revParts.find((r) => r.title.startsWith(p.title))?.markdown,
+        });
+      }
     });
   }
 
@@ -165,32 +212,36 @@ export function extractTidySections(rawDoc: string, basename: string, noteTitle 
     hasTidiedTemplate: true,
     sections,
     existingEnglishBlock,
-    existingDraftBlock,
+    existingDraftBlock: tidiedDraftMarkdowns.join("\n\n").trim(),
     existingChineseBlock,
+    existingReviewBlock,
     existingExpressionsBlock,
   };
 }
 
 /**
  * Normalize user Markdown headings (# / ## / ###) so they nest cleanly as ### (or ####)
- * inside the fixed ## English / ## 撰寫初稿 / ## 中文對照 template containers.
+ * inside the fixed `## 📖 日記正文` / `## English` template containers,
+ * while ALWAYS preserving `#### Afterthought` verbatim at level 4 so its warm literary card styling stays intact!
  */
 function normalizeSubHeadings(text: string): string {
   if (!text) return "";
   const lines = text.split("\n");
   let minLevel = 7;
   for (const line of lines) {
+    if (AFTERTHOUGHT_HEADING_LINE_RE.test(line.trim())) continue;
     const m = line.match(/^(#{1,6})\s+\S/);
     if (m) {
       minLevel = Math.min(minLevel, m[1].length);
     }
   }
-  if (minLevel >= 3 || minLevel === 7) {
-    return text.trim();
-  }
-  const shift = 3 - minLevel;
+  const shift = minLevel < 3 ? 3 - minLevel : 0;
   return lines
     .map((line) => {
+      if (AFTERTHOUGHT_HEADING_LINE_RE.test(line.trim())) {
+        return "#### Afterthought";
+      }
+      if (shift === 0) return line;
       const m = line.match(/^(#{1,6})(\s+.+)$/);
       if (!m) return line;
       const nextLevel = Math.min(6, m[1].length + shift);
@@ -198,6 +249,86 @@ function normalizeSubHeadings(text: string): string {
     })
     .join("\n")
     .trim();
+}
+
+interface TidyEnglishReviewItem {
+  section?: string;
+  original_english?: string;
+  polished_english?: string;
+  chinese_gloss?: string;
+  notes?: Array<{
+    original?: string;
+    upgraded?: string;
+    reason?: string;
+  }>;
+}
+
+/**
+ * Format a possibly multi-paragraph passage cleanly inside a Markdown bullet item.
+ */
+function formatReviewBulletValue(label: string, rawText: string): string {
+  const cleaned = (rawText || "").trim();
+  if (!cleaned) return "";
+  if (!cleaned.includes("\n")) {
+    return `- **${label}**：${cleaned}`;
+  }
+  const indented = cleaned
+    .split("\n")
+    .map((l) => (l.trim().length > 0 ? `  ${l.trim()}` : ""))
+    .join("\n");
+  return `- **${label}**：\n${indented}`;
+}
+
+/**
+ * Build the `## ✍️ 我的英文精修對照` Markdown block solely for passages where the user wrote English.
+ */
+function formatEnglishReviewsMarkdown(reviews: TidyEnglishReviewItem[]): string {
+  if (!Array.isArray(reviews) || reviews.length === 0) return "";
+  const blocks: string[] = [];
+
+  for (const rev of reviews) {
+    if (!rev) continue;
+    const orig = (rev.original_english || "").trim();
+    const polished = (rev.polished_english || "").trim();
+    if (!orig && !polished) continue;
+
+    const sectionTitle = (rev.section || "English Reflection").trim().replace(/^#{1,6}\s+/, "");
+    const lines: string[] = [`### ${sectionTitle}`];
+
+    if (orig) {
+      lines.push(formatReviewBulletValue("我的原稿", orig));
+    }
+    if (polished) {
+      lines.push(formatReviewBulletValue("地道精修", polished));
+    }
+    const gloss = (rev.chinese_gloss || "").trim();
+    if (gloss) {
+      lines.push(formatReviewBulletValue("中文語意對照", gloss));
+    }
+
+    const validNotes = Array.isArray(rev.notes)
+      ? rev.notes.filter((n) => n && (n.upgraded || n.reason))
+      : [];
+    if (validNotes.length > 0) {
+      lines.push(`- **修改重點**：`);
+      for (const n of validNotes) {
+        const origFrag = (n.original || "").trim();
+        const upgFrag = (n.upgraded || "").trim();
+        const reason = (n.reason || "").trim();
+        if (origFrag && upgFrag) {
+          lines.push(`  - \`${origFrag}\` ➔ **${upgFrag}**${reason ? `（${reason}）` : ""}`);
+        } else if (upgFrag) {
+          lines.push(`  - **${upgFrag}**${reason ? `（${reason}）` : ""}`);
+        } else if (reason) {
+          lines.push(`  - ${reason}`);
+        }
+      }
+    }
+
+    blocks.push(lines.join("\n"));
+  }
+
+  return blocks.join("\n\n").trim();
 }
 
 /**
@@ -254,12 +385,11 @@ function parseTidyJsonSafe(responseText: string): any {
   };
 
   const english = extractJsonStringField(noTrailingCommas, "english");
-  const chinese = extractJsonStringField(noTrailingCommas, "chinese_translation") || extractJsonStringField(noTrailingCommas, "chinese_original");
   if (english && english.trim().length > 0) {
-    console.warn("[Diary Copilot] Tidy JSON was partially malformed/truncated; recovered english & chinese fields safely.");
+    console.warn("[Diary Copilot] Tidy JSON was partially malformed/truncated; recovered english field safely.");
     return {
       english,
-      chinese_translation: chinese || "",
+      english_reviews: [],
       expressions: [],
       upgrades: [],
       mood: ["reflective"],
@@ -465,33 +595,36 @@ export async function tidyUpTodayDiary(
     }
 
     const newEnglish = normalizeSubHeadings((result.english || "").trim());
-    const newChinese = normalizeSubHeadings((result.chinese_translation || result.chinese_original || "").trim());
+    const newReviewMd = formatEnglishReviewsMarkdown(
+      Array.isArray(result.english_reviews) ? result.english_reviews : []
+    );
 
-    // Prepare selected original draft content (normalize # / ## user headings to ### under ## 撰寫初稿)
-    let newDraftClean = stripBlindSpotFooter(
+    // Prepare selected original diary content verbatim (preserve user's Chinese text 100% untouched;
+    // only normalize # / ## headings to ### under `## 📖 日記正文` and preserve `#### Afterthought`)
+    let newDiaryClean = stripBlindSpotFooter(
       originalDraftText.replace(/<span style="[^"]*">([\s\S]*?)<\/span>/g, "$1").trim()
     );
-    newDraftClean = normalizeSubHeadings(newDraftClean);
+    newDiaryClean = normalizeSubHeadings(newDiaryClean);
 
     // Combine with untouched already-tidied sections when performing partial/incremental tidy!
     let finalEnglish = newEnglish;
-    let chineseTranslation = newChinese;
-    let draftSectionContent = newDraftClean;
+    let diaryBodyContent = newDiaryClean;
+    let finalReviewContent = newReviewMd;
 
     if (isPartialSelection && unselectedTidied.length > 0) {
       if (selectedTidied.length === 0) {
-        // Pure incremental append: keep existing ## English / ## 撰寫初稿 / ## 中文對照 100% verbatim and append newly tidied sections!
+        // Pure incremental append: keep existing `## 📖 日記正文` / `## English` / `## ✍️ 我的英文精修對照` verbatim and append newly tidied sections!
+        diaryBodyContent = [parsedDoc.existingDraftBlock, newDiaryClean].filter(Boolean).join("\n\n").trim();
         finalEnglish = [parsedDoc.existingEnglishBlock, newEnglish].filter(Boolean).join("\n\n").trim();
-        draftSectionContent = [parsedDoc.existingDraftBlock, newDraftClean].filter(Boolean).join("\n\n").trim();
-        chineseTranslation = [parsedDoc.existingChineseBlock, newChinese].filter(Boolean).join("\n\n").trim();
+        finalReviewContent = [parsedDoc.existingReviewBlock, newReviewMd].filter(Boolean).join("\n\n").trim();
       } else {
         // Mixed partial re-tidy: preserve unselected tidied sections + add freshly tidied sections
+        const keptDiary = unselectedTidied.map((s) => normalizeSubHeadings(s.rawMarkdown)).filter(Boolean);
         const keptEng = unselectedTidied.map((s) => s.englishSection).filter((x): x is string => !!x);
-        const keptDraft = unselectedTidied.map((s) => normalizeSubHeadings(s.rawMarkdown)).filter(Boolean);
-        const keptZh = unselectedTidied.map((s) => s.chineseSection).filter((x): x is string => !!x);
+        const keptReviews = unselectedTidied.map((s) => s.reviewSection).filter((x): x is string => !!x);
+        diaryBodyContent = [...keptDiary, newDiaryClean].filter(Boolean).join("\n\n").trim();
         finalEnglish = [...keptEng, newEnglish].filter(Boolean).join("\n\n").trim();
-        draftSectionContent = [...keptDraft, newDraftClean].filter(Boolean).join("\n\n").trim();
-        chineseTranslation = [...keptZh, newChinese].filter(Boolean).join("\n\n").trim();
+        finalReviewContent = [...keptReviews, newReviewMd].filter(Boolean).join("\n\n").trim();
       }
 
       // Merge existing expressions with newly discovered expressions (deduplicated)
@@ -515,54 +648,50 @@ export async function tidyUpTodayDiary(
       }
     }
 
-    // Gather adoptions with source (oral/written blind spots replaced by polished sentences)
-    const adoptionsWithSource = todayAdoptions.filter(
-      (a) => a.source && a.source.trim().length > 0
-    );
-
-    // Format concise upgrades (words / idioms / phrases) instead of dumping entire paragraphs
-    const upgrades = Array.isArray((result as any).upgrades) ? (result as any).upgrades : [];
-    if (upgrades.length > 0) {
-      draftSectionContent += `\n\n### 💡 口說與寫作初稿盲點替換紀錄\n`;
-      const seen = new Set<string>();
-      for (const item of upgrades) {
-        if (!item || !item.upgraded) continue;
-        const key = item.upgraded.toLowerCase().trim();
-        if (!seen.has(key)) {
-          seen.add(key);
-          const orig = item.original ? `\`${item.original.trim()}\`` : "初稿表達";
-          const meaning = item.meaning ? `（${item.meaning.trim()}）` : "";
-          draftSectionContent += `- 💡 ${orig} ➔ **${item.upgraded.trim()}** ${meaning}\n`;
+    // Fallback: if no `english_reviews` were generated (e.g. purely Chinese draft) but user made inline replacements today,
+    // keep concise blind-spot replacement notes under `## ✍️ 我的英文精修對照` so zero learning records are lost.
+    if (!finalReviewContent) {
+      const adoptionsWithSource = todayAdoptions.filter(
+        (a) => a.source && a.source.trim().length > 0
+      );
+      if (adoptionsWithSource.length > 0) {
+        const lines: string[] = [`### 💡 口說與寫作初稿盲點替換紀錄`];
+        const seen = new Set<string>();
+        let count = 0;
+        for (const item of adoptionsWithSource) {
+          if (count >= 4) break;
+          const targetClean = item.text.trim();
+          const key = targetClean.toLowerCase();
+          if (!seen.has(key)) {
+            seen.add(key);
+            count++;
+            const srcShort = (item.source || "").trim();
+            const orig = srcShort.length > 30 ? srcShort.slice(0, 28) + "..." : srcShort;
+            const upgraded = targetClean.length > 45 ? targetClean.slice(0, 42) + "..." : targetClean;
+            lines.push(`- 💡 \`${orig}\` ➔ **${upgraded}**`);
+          }
+        }
+        if (lines.length > 1) {
+          finalReviewContent = lines.join("\n");
         }
       }
-    } else if (adoptionsWithSource.length > 0) {
-      draftSectionContent += `\n\n### 💡 口說與寫作初稿盲點替換紀錄\n`;
-      const seen = new Set<string>();
-      let count = 0;
-      for (const item of adoptionsWithSource) {
-        if (count >= 3) break;
-        const targetClean = item.text.trim();
-        const key = targetClean.toLowerCase();
-        if (!seen.has(key)) {
-          seen.add(key);
-          count++;
-          const srcShort = (item.source || "").trim();
-          const orig = srcShort.length > 30 ? srcShort.slice(0, 28) + "..." : srcShort;
-          const upgraded = targetClean.length > 45 ? targetClean.slice(0, 42) + "..." : targetClean;
-          draftSectionContent += `- 💡 \`${orig}\` ➔ **${upgraded}**\n`;
-        }
-      }
-    } else if (replacedDraftSnippets.length > 0) {
-      const uniqueSnippets = Array.from(new Set(replacedDraftSnippets)).slice(0, 4);
-      draftSectionContent += `\n\n> 💡 寫作時替換之初稿片段：${uniqueSnippets.join(" · ")}`;
     }
 
-    // Preserve any unchecked uncompiled sections right at the top (above --- and ## English) so user can keep writing & tidy later!
+    // Preserve any unchecked uncompiled sections right at the top (above --- and `## 📖 日記正文`) so user can keep writing & tidy later!
     const topUncompiledBlock =
       unselectedUncompiled.length > 0
         ? `${unselectedUncompiled.map((s) => s.rawMarkdown.trim()).join("\n\n")}\n\n---\n\n`
         : "";
 
+    const reviewSectionBlock = finalReviewContent
+      ? `\n## ✍️ 我的英文精修對照\n${finalReviewContent}\n`
+      : "";
+
+    // Template A:
+    // 1. `## 📖 日記正文` (User's Chinese & original Afterthought 100% preserved verbatim)
+    // 2. `## English` (Native English rendering of Chinese + polished `#### Afterthought` kept distinct, directly feeding Full-Text Shadowing)
+    // 3. `## ✍️ 我的英文精修對照` (Dedicated active-output comparison ONLY for user-written English)
+    // 4. `## Today's expressions` (Synced to Expressions.md)
     const finalContent = `---
 title: ${noteTitle}
 date: ${entryDate}
@@ -574,15 +703,12 @@ level: ${plugin.settings.englishLevel}
 related: ${relatedStr}
 ---
 
-${topUncompiledBlock}## English
+${topUncompiledBlock}## 📖 日記正文
+${diaryBodyContent}
+
+## English
 ${finalEnglish}
-
-## 撰寫初稿
-${draftSectionContent}
-
-## 中文對照
-${chineseTranslation}
-
+${reviewSectionBlock}
 ## Today's expressions
 ${expressionsMd.trim()}
 

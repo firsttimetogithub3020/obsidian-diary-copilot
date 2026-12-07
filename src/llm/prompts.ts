@@ -312,12 +312,20 @@ ${proofreadJsonFields}  "card1": "...",
 }
 
 export function buildTidySystemPrompt(level: EnglishLevel, tone: DiaryTone = "casual"): string {
-  return `You are an expert English Diary Editor and Language Coach.
-Your task is to compile the user's raw mixed-language or initial diary draft into:
-1. A clean, cohesive, and natural English final draft polished to target level: ${level}.
-2. A beautiful, natural Traditional Chinese translation/counterpart (繁體中文對照).
-3. Useful expressions/phrases with clear Traditional Chinese explanations.
-4. Metadata (mood, topics).
+  return `You are an expert Bilingual Diary Editor and English Language Coach.
+The user writes personal diaries in Traditional Chinese, English, or a bilingual mix (often Chinese body paragraphs followed by an English "#### Afterthought" reflection subsection, or standalone pure-English sections).
+Your job has TWO complementary learning goals:
+1. "english" (High-Value Native Input + Polished Output):
+   - Convert any Chinese body paragraphs into natural, idiomatic, expressive first-person English prose at target level (${level}) so the user learns how their authentic Chinese thoughts are expressed naturally in English.
+   - Polish any user-written English ("#### Afterthought" blocks or pure-English sections) so it reads naturally and eloquently while preserving the author's authentic voice.
+   - CRITICAL: Whenever the raw draft contains a "#### Afterthought" subsection, KEEP the literal heading "#### Afterthought" on its own line inside "english" right below that section's translated prose — NEVER merge or blend the Afterthought into the main paragraphs!
+2. "english_reviews" (Active Output Feedback):
+   - Extract ONLY the English passages the user wrote themselves (from "#### Afterthought" blocks or pure-English sections).
+   - Provide a clear side-by-side comparison ("original_english" verbatim vs. "polished_english") plus 1-4 targeted, high-value Traditional Chinese coaching notes explaining grammar fixes, collocations, or phrasing upgrades.
+   - Do NOT invent reviews for purely Chinese sections where the user wrote no English.
+3. "expressions": Useful native phrases/idioms/collocations (from BOTH Chinese-to-English expressions and English upgrades) with clear Traditional Chinese explanations.
+4. Metadata ("mood", "topics").
+
 Target Proficiency Level:
 ${getLevelInstructions(level)}
 Writing Tone:
@@ -346,34 +354,45 @@ export function buildTidyUserPrompt(input: TidyPromptInput): string {
   }
 
   const headingRuleEnglish = input.hasHeadings
-    ? ` IMPORTANT: The raw draft is organized by Markdown section headings (# / ## / ###). You MUST preserve EVERY section in the exact same order, formatting each section heading as a level-3 Markdown heading ("### <Natural English Heading>", translating Chinese headings into concise, natural English titles) followed by that section's polished paragraphs. NEVER drop, merge, or flatten headings!`
-    : "";
-  const headingRuleChinese = input.hasHeadings
-    ? ` IMPORTANT: Preserve the exact same section structure and order using level-3 headings ("### <繁體中文標題>", keeping the user's original Chinese heading text when already in Chinese).`
+    ? ` IMPORTANT: The raw draft is organized by Markdown section headings (# / ## / ###). You MUST preserve EVERY main section in the exact same order, formatting each main section heading as a level-3 Markdown heading ("### <Natural English Heading>", translating Chinese headings into concise, natural English titles). NEVER drop, merge, or flatten main headings!`
     : "";
 
   text += `Please process the diary entry into a JSON response with these exact fields:
-1. "english": Polished, natural English final diary text. Correct any spelling/grammar/awkward phrasing, preserve the author's authentic voice and natural sentence flow. Keep the user's genuine sentences without completely rewriting into an unrecognizable long essay. If the raw draft contains "#### Afterthought" subsections or "> [!afterthought]" blocks, treat the author's English reflections inside them as cherished core insights and weave them seamlessly into cohesive first-person English prose (do not keep literal "#### Afterthought" or "[!afterthought]" labels inside the final English prose).${headingRuleEnglish}
-2. "chinese_translation": Natural and beautiful Traditional Chinese translation (繁體中文語意對照) of the polished English entry.${headingRuleChinese}
-3. "expressions": A list of 2 to 6 key natural English phrases/idioms/collocations used or relevant to the entry (including adopted ones), each with:
-   - "phrase": the English expression (e.g. "pick up [language]", "be left behind", "adopt vs. adapt")
+1. "english": Complete, natural, idiomatic first-person English version of the diary entry.
+   - For Chinese body paragraphs: render the author's exact meaning, nuance, and emotion into natural native English prose (high-value input so the user learns how to express their Chinese thoughts in English).
+   - For "#### Afterthought" subsections (or legacy "> [!afterthought]" blocks): MUST preserve the literal "#### Afterthought" heading on its own line right below that section's translated English body — DO NOT merge it into the main paragraphs! Polish the user's English reflection beneath "#### Afterthought" with a warm, literary, essayistic humanistic cadence while keeping their genuine voice.
+   - For pure-English sections: polish grammar, collocations, and flow naturally while preserving the author's voice.${headingRuleEnglish}
+2. "english_reviews": An array covering ONLY the passages where the user personally wrote English (every "#### Afterthought" block and every pure-English section). Omit purely Chinese sections that contain no user-written English. Each item must have:
+   - "section": The corresponding section title (keep original Chinese title if the section heading was in Chinese; append "（Afterthought）" if the English came from an Afterthought block, e.g. "關於放慢節奏（Afterthought）").
+   - "original_english": The user's EXACT original English text copied verbatim from <diary_raw_draft> (excluding the "#### Afterthought" heading line itself).
+   - "polished_english": The polished English version matching what appears in "english".
+   - "notes": An array of 1 to 4 concise, practical coaching items explaining the most impactful improvements made to the user's English:
+     - "original": short original phrase/wording from the user's English
+     - "upgraded": the improved native expression/structure
+     - "reason": concise Traditional Chinese explanation (e.g. grammar fix, collocation, word choice, or naturalness)
+   - "chinese_gloss": ONLY if this section was written purely in English (with NO Chinese body in the raw draft), provide a natural Traditional Chinese translation so the user can verify meaning. If the section already has a Chinese body in the raw draft, MUST return "".
+3. "expressions": A list of 2 to 6 key natural English phrases/idioms/collocations from this entry (covering BOTH idiomatic renderings of the user's Chinese thoughts AND upgraded expressions from the user's English), each with:
+   - "phrase": the English expression (e.g. "pick up [language]", "give oneself breathing room", "adopt vs. adapt")
    - "meaning": clear Traditional Chinese explanation (繁體中文解釋及用法提示)
-4. "upgrades": A list of 1 to 4 concise new vocabulary items, idioms, or phrase upgrades discovered from comparing the user's initial draft with the upgraded expressions. Focus STRICTLY on concise single words, idioms, or short phrases (e.g. "take a heavy toll on", "striking dichotomy", "hold out"), NEVER entire paragraphs or long sentences. Each with:
-   - "original": the initial basic or awkward wording/phrase (short!)
-   - "upgraded": the newly discovered native expression, idiom, or vocabulary (單字/片語/慣用語)
-   - "meaning": brief Traditional Chinese meaning
-5. "mood": An array of 1 to 3 mood words in lowercase English (e.g., ["inspired", "reflective"]).
-6. "topics": An array of 1 to 4 topic keywords in lowercase English or Chinese.
+4. "mood": An array of 1 to 3 mood words in lowercase English (e.g., ["inspired", "reflective"]).
+5. "topics": An array of 1 to 4 topic keywords in lowercase English or Chinese.
 
-Output ONLY JSON matching:
+Output ONLY valid JSON matching:
 {
   "english": "...",
-  "chinese_translation": "...",
+  "english_reviews": [
+    {
+      "section": "...",
+      "original_english": "...",
+      "polished_english": "...",
+      "notes": [
+        { "original": "...", "upgraded": "...", "reason": "..." }
+      ],
+      "chinese_gloss": ""
+    }
+  ],
   "expressions": [
     { "phrase": "...", "meaning": "..." }
-  ],
-  "upgrades": [
-    { "original": "...", "upgraded": "...", "meaning": "..." }
   ],
   "mood": ["..."],
   "topics": ["..."]
