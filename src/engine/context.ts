@@ -119,11 +119,13 @@ export function extractSentenceToPolish(docText: string, cursorOffset: number): 
     };
   }
 
-  // 2. We have a non-empty line. Look for sentence boundaries within the line around cursor
-  const relCursor = Math.max(0, Math.min(clampedCursor - lineStart, currentLine.length));
+  // 2. We have a non-empty line. Preserve leading blockquote markers (e.g. `> ` inside [!afterthought] callouts)
+  const quotePrefixMatch = currentLine.match(/^(?:\s*>\s*)+/);
+  const minContentStartRel = quotePrefixMatch ? quotePrefixMatch[0].length : 0;
+  const relCursor = Math.max(minContentStartRel, Math.min(clampedCursor - lineStart, currentLine.length));
 
-  let sentStartRel = 0;
-  for (let i = relCursor - 1; i >= 0; i--) {
+  let sentStartRel = minContentStartRel;
+  for (let i = relCursor - 1; i >= minContentStartRel; i--) {
     if (/[.!?。！？]/.test(currentLine[i])) {
       sentStartRel = i + 1;
       break;
@@ -145,7 +147,7 @@ export function extractSentenceToPolish(docText: string, cursorOffset: number): 
   const from = lineStart + sentStartRel;
   const to = lineStart + sentEndRel;
 
-  if (rawSentence.length > 0) {
+  if (rawSentence.length > 0 && !/^\[![^\]]+\][+-]?/.test(rawSentence)) {
     const contextStart = Math.max(0, from - 250);
     const contextEnd = Math.min(len, to + 250);
     return {
@@ -156,13 +158,18 @@ export function extractSentenceToPolish(docText: string, cursorOffset: number): 
     };
   }
 
-  // Fallback to the whole line
-  return {
-    sentence: currentLine.trim(),
-    from: lineStart,
-    to: lineEnd,
-    surroundingContext: docText.slice(Math.max(0, lineStart - 250), Math.min(len, lineEnd + 250)),
-  };
+  // Fallback to the line body after any blockquote prefix
+  const fallbackBody = currentLine.slice(minContentStartRel).trim();
+  if (fallbackBody.length > 0 && !/^\[![^\]]+\][+-]?/.test(fallbackBody)) {
+    return {
+      sentence: fallbackBody,
+      from: lineStart + minContentStartRel,
+      to: lineEnd,
+      surroundingContext: docText.slice(Math.max(0, lineStart - 250), Math.min(len, lineEnd + 250)),
+    };
+  }
+
+  return null;
 }
 
 /**

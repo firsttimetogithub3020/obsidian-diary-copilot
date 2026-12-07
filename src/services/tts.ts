@@ -60,8 +60,10 @@ export function isAudioPlaying(): boolean {
 
 export function splitTextIntoSentences(text: string): string[] {
   if (!text) return [];
-  // Clean markdown headers / bullets / wiki-links
+  // Clean markdown headers / callout headers / blockquotes / bullets / wiki-links
   const clean = text
+    .replace(/^>\s*\[![^\]]+\][+-]?[^\n]*$/gm, "")
+    .replace(/^(?:>\s*)+/gm, "")
     .replace(/^#+\s+/gm, "")
     .replace(/^[-*+]\s+/gm, "")
     .replace(/\[\[(.*?)\]\]/g, "$1")

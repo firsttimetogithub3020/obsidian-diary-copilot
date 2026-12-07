@@ -353,7 +353,7 @@ export function buildTidyUserPrompt(input: TidyPromptInput): string {
     : "";
 
   text += `Please process the diary entry into a JSON response with these exact fields:
-1. "english": Polished, natural English final diary text. Correct any spelling/grammar/awkward phrasing, preserve the author's authentic voice and natural sentence flow. Keep the user's genuine sentences without completely rewriting into an unrecognizable long essay. If the raw draft contains AI reflection quote lines starting with "> 💬", treat them purely as background context and weave ONLY the author's own reflections/responses into a cohesive first-person English entry (never include the "> 💬" question lines in the final English prose).${headingRuleEnglish}
+1. "english": Polished, natural English final diary text. Correct any spelling/grammar/awkward phrasing, preserve the author's authentic voice and natural sentence flow. Keep the user's genuine sentences without completely rewriting into an unrecognizable long essay. If the raw draft contains Obsidian "> [!afterthought]" callout blocks or "> 💬" quote lines, treat the author's English reflections inside "> [!afterthought]" as cherished core insights and weave them seamlessly into cohesive first-person English prose (never include literal "[!afterthought]" callout headers or "> 💬" AI prompt lines in the final English output).${headingRuleEnglish}
 2. "chinese_translation": Natural and beautiful Traditional Chinese translation (繁體中文語意對照) of the polished English entry.${headingRuleChinese}
 3. "expressions": A list of 2 to 6 key natural English phrases/idioms/collocations used or relevant to the entry (including adopted ones), each with:
    - "phrase": the English expression (e.g. "pick up [language]", "be left behind", "adopt vs. adapt")
@@ -447,7 +447,10 @@ export function buildInquiryUserPrompt(input: InquiryPromptInput): string {
   if (roundNum > 1) {
     modeGuidance = `\nThis is Round ${roundNum} of an ongoing multi-turn reflection on this topic. Build directly on the user's latest writing, briefly acknowledge their new insight/detail (4-8 words), and take the thought one layer deeper (e.g. from detail -> underlying feeling -> personal takeaway or closure). Strictly AVOID repeating any question from <dialogue_history>.`;
   } else if (input.isChineseDominant) {
-    modeGuidance = `\nThe user's current section is written primarily in Chinese. Do NOT ask them to translate their Chinese entry. Instead, respond as a calm, perceptive English dialogue partner: briefly acknowledge the core tension/insight in their Chinese writing (4-8 words) and ask an English question that opens a fresh, detached reflection angle.`;
+    modeGuidance = `\nThe user's current section is written primarily in Chinese. Their following English writing will be placed inside a literary "Afterthought" reflection card — serving as a distilled synthesis, quiet conclusion, or humanistic afterthought rather than a mechanical translation.
+- Do NOT ask them to translate their Chinese entry.
+- Respond as a calm, perceptive literary/humanistic dialogue partner: briefly acknowledge the core insight or emotional tension in their Chinese writing (4-8 words) and ask an incisive English question that invites a distilled takeaway or deeper reflection.
+- Craft ALL 8 sample answers (yes1/2, no1/2, openStyle1..4) with a warm, literary, essayistic humanistic cadence (concise, resonant, reflective conclusions—never dry bullet-point summaries like "In summary...").`;
   } else {
     modeGuidance = `\nThe user is writing directly in English (or starting from a section title). Ask a question that helps them naturally expand this standalone English diary entry with vivid detail, honest feeling, or personal reflection.`;
   }

@@ -48,6 +48,7 @@ export default class DiaryCopilotPlugin extends Plugin {
     round: number;
     lastSectionSnapshot: string;
     lastQuestion: string;
+    isChineseDominant: boolean;
     turns: Array<{ round: number; question: string; userReply?: string }>;
   } | null = null;
   private manuallyEnabledNotes = new Set<string>();
@@ -1751,32 +1752,66 @@ export default class DiaryCopilotPlugin extends Plugin {
     return addedLines.join(" ").trim();
   }
 
-  private insertInquiryQuoteIntoEditor(questionText: string) {
+  private isCursorInsideAfterthought(doc: string, cursor: number): boolean {
+    const clamped = Math.max(0, Math.min(cursor, doc.length));
+    const lines = doc.slice(0, clamped).split("\n");
+    // Walk backwards through consecutive blockquote lines (`> ...`) to check if we're inside `[!afterthought]`
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const trimmed = lines[i].trimStart();
+      if (!trimmed.startsWith(">")) {
+        return false;
+      }
+      if (/^>\s*\[!afterthought\]/i.test(trimmed)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private insertInquiryQuoteIntoEditor(_questionText: string) {
     const activeMarkdownView = this.getActiveMarkdownView();
     if (!activeMarkdownView || !activeMarkdownView.file) return;
     const editorView = this.getEditorView();
     if (!editorView) return;
 
-    const cleanQ = questionText.trim();
-    if (!cleanQ) return;
-
     const doc = editorView.state.doc.toString();
     const cursor = editorView.state.selection.main.head;
     const before = doc.slice(0, cursor);
-    const needsLeadingBlank = before.length > 0 && !before.endsWith("\n\n");
-    const prefix = before.length === 0 ? "" : (needsLeadingBlank ? (before.endsWith("\n") ? "\n" : "\n\n") : "");
-    const quoteInsert = `${prefix}> 💬 *${cleanQ}*\n\n`;
 
-    editorView.dispatch({
-      changes: { from: cursor, to: cursor, insert: quoteInsert },
-      selection: { anchor: cursor + quoteInsert.length },
-      userEvent: "input",
-    });
-
-    if (!Platform.isMobile) {
-      activeMarkdownView.editor?.focus();
+    let insertText = "";
+    if (this.isCursorInsideAfterthought(doc, cursor)) {
+      // Already inside an Afterthought card -> smoothly add a new line inside the same card
+      const atLineStart = before.length === 0 || before.endsWith("\n");
+      const currentLineStart = before.lastIndexOf("\n") + 1;
+      const currentLine = before.slice(currentLineStart);
+      if (currentLine.trim() === ">") {
+        insertText = currentLine.endsWith(" ") ? "" : " ";
+      } else {
+        insertText = atLineStart ? "> " : "\n> ";
+      }
+    } else {
+      // Create a clean, foldable humanistic Afterthought callout card (no AI prompt text, pure Afterthought!)
+      const prefix =
+        before.length === 0
+          ? ""
+          : before.endsWith("\n\n")
+            ? ""
+            : before.endsWith("\n")
+              ? "\n"
+              : "\n\n";
+      insertText = `${prefix}> [!afterthought]+ Afterthought\n> `;
     }
-    new Notice("💬 已插入提問引用，可直接於下方撰寫英文回應", 1800);
+
+    if (insertText.length > 0) {
+      editorView.dispatch({
+        changes: { from: cursor, to: cursor, insert: insertText },
+        selection: { anchor: cursor + insertText.length },
+        userEvent: "input",
+      });
+    }
+
+    activeMarkdownView.editor?.focus();
+    new Notice("✦ 已開啟 Afterthought 折疊卡，可直接開始書寫", 1800);
   }
 
   async handleInquiryPrompt() {
@@ -1851,6 +1886,7 @@ export default class DiaryCopilotPlugin extends Plugin {
         round: 1,
         lastSectionSnapshot: "",
         lastQuestion: randomStarter.openQuestion,
+        isChineseDominant: false,
         turns: [],
       };
       this.cardPanel?.setPinnedInquiry(randomStarter);
@@ -1940,6 +1976,7 @@ export default class DiaryCopilotPlugin extends Plugin {
         round: nextRound,
         lastSectionSnapshot: currentSnapshot,
         lastQuestion: parsed.openQuestion || parsed.closedQuestion,
+        isChineseDominant,
         turns: previousTurns,
       };
       this.cardPanel?.setPinnedInquiry(parsed);
@@ -2215,19 +2252,21 @@ export default class DiaryCopilotPlugin extends Plugin {
       const from = Math.max(0, Math.min(rep.from, docLength));
       const to = Math.max(from, Math.min(rep.to, docLength));
       const originalText = rep.originalText;
+      const afterthoughtPrefixMatch = rep.cardText.match(/^(\n*> \[!afterthought\]\+ Afterthought\n> )/);
+      const switchedText = afterthoughtPrefixMatch ? `${afterthoughtPrefixMatch[1]}${cleanText}` : cleanText;
 
       editorView.dispatch({
-        changes: { from, to, insert: cleanText },
-        selection: { anchor: from + cleanText.length },
+        changes: { from, to, insert: switchedText },
+        selection: { anchor: from + switchedText.length },
         userEvent: "input",
       });
 
       this.activeReplaceState = {
         cardIdx,
-        cardText: cleanText,
+        cardText: switchedText,
         originalText,
         from,
-        to: from + cleanText.length,
+        to: from + switchedText.length,
         filePath: this.currentFilePath || activeMarkdownView.file.path,
       };
       this.cardPanel?.setToggledState(cardIdx, "replace");
@@ -2391,46 +2430,110 @@ export default class DiaryCopilotPlugin extends Plugin {
       // Scheme 3: Dual-Context Aware Snap for inserting new sentences (Continuation / Inquiry)
       const snap = this.resolveDualContextSnap(fullDoc, targetPos, this.lastSelectedRange);
       targetPos = snap.pos;
-      const formattedInsert = snap.formattedText(cleanText);
 
-      if (shouldDirectPaste) {
-        this.activeShadowBackup = null;
-        // Direct paste: insert at snapped position with anti-glue formatting!
+      // When adopting an English reflection following a Chinese paragraph in Inquiry Mode,
+      // automatically wrap inside a foldable humanistic `> [!afterthought]+ Afterthought` callout (if not already inside one)!
+      const shouldWrapAfterthought =
+        !!this.cardPanel?.hasPinnedInquiry() &&
+        !!this.inquirySession?.isChineseDominant &&
+        !this.isCursorInsideAfterthought(fullDoc, targetPos);
+
+      if (shouldWrapAfterthought) {
+        const before = fullDoc.slice(0, targetPos);
+        const leadPrefix =
+          before.length === 0
+            ? ""
+            : before.endsWith("\n\n")
+              ? ""
+              : before.endsWith("\n")
+                ? "\n"
+                : "\n\n";
+        const framePrefix = `${leadPrefix}> [!afterthought]+ Afterthought\n> `;
+
+        if (shouldDirectPaste) {
+          this.activeShadowBackup = null;
+          const wrappedInsert = `${framePrefix}${cleanText}`;
+          editorView.dispatch({
+            changes: { from: targetPos, to: targetPos, insert: wrappedInsert },
+            selection: { anchor: targetPos + wrappedInsert.length },
+            userEvent: "input",
+          });
+          this.scheduler.clear();
+          this.clearGhostText();
+
+          if (cardIdx !== undefined) {
+            this.activeReplaceState = {
+              cardIdx,
+              cardText: wrappedInsert,
+              originalText: "",
+              from: targetPos,
+              to: targetPos + wrappedInsert.length,
+              filePath: this.currentFilePath || activeMarkdownView.file.path,
+            };
+            this.cardPanel?.setToggledState(cardIdx, "replace");
+            new Notice("✦ 已收入 Afterthought 折疊卡（再次點擊可復原）", 1500);
+          } else {
+            this.cardPanel?.renderIdleState();
+            new Notice("✦ 已收入 Afterthought 折疊卡！", 1500);
+          }
+          this.recordAdoption(cleanText, sourceChannel === "oral" ? "oral" : kind);
+          return;
+        }
+
+        // Shadow typing inside new Afterthought card: insert frame, place cursor inside, show ghost text!
+        this.activeShadowBackup = {
+          from: targetPos,
+          originalText: "",
+          filePath: this.currentFilePath || activeMarkdownView.file.path,
+        };
         editorView.dispatch({
-          changes: { from: targetPos, to: targetPos, insert: formattedInsert },
-          selection: { anchor: targetPos + formattedInsert.length },
+          changes: { from: targetPos, to: targetPos, insert: framePrefix },
+          selection: { anchor: targetPos + framePrefix.length },
           userEvent: "input",
         });
-        this.scheduler.clear();
-        this.clearGhostText();
+        targetPos = targetPos + framePrefix.length;
+      } else {
+        const formattedInsert = snap.formattedText(cleanText);
 
-        if (cardIdx !== undefined) {
-          this.activeReplaceState = {
-            cardIdx,
-            cardText: formattedInsert,
-            originalText: "",
-            from: targetPos,
-            to: targetPos + formattedInsert.length,
-            filePath: this.currentFilePath || activeMarkdownView.file.path,
-          };
-          this.cardPanel?.setToggledState(cardIdx, "replace");
-          new Notice("⚡ 已填入筆記（再次點擊可復原）", 1500);
-        } else {
-          this.cardPanel?.renderIdleState();
-          new Notice(sourceChannel === "oral" ? "🎉 語音跟讀成功！已自動套入筆記！" : "⚡ 已成功填入筆記！", 1500);
+        if (shouldDirectPaste) {
+          this.activeShadowBackup = null;
+          // Direct paste: insert at snapped position with anti-glue formatting!
+          editorView.dispatch({
+            changes: { from: targetPos, to: targetPos, insert: formattedInsert },
+            selection: { anchor: targetPos + formattedInsert.length },
+            userEvent: "input",
+          });
+          this.scheduler.clear();
+          this.clearGhostText();
+
+          if (cardIdx !== undefined) {
+            this.activeReplaceState = {
+              cardIdx,
+              cardText: formattedInsert,
+              originalText: "",
+              from: targetPos,
+              to: targetPos + formattedInsert.length,
+              filePath: this.currentFilePath || activeMarkdownView.file.path,
+            };
+            this.cardPanel?.setToggledState(cardIdx, "replace");
+            new Notice("⚡ 已填入筆記（再次點擊可復原）", 1500);
+          } else {
+            this.cardPanel?.renderIdleState();
+            new Notice(sourceChannel === "oral" ? "🎉 語音跟讀成功！已自動套入筆記！" : "⚡ 已成功填入筆記！", 1500);
+          }
+          this.recordAdoption(cleanText, sourceChannel === "oral" ? "oral" : kind);
+          return;
         }
-        this.recordAdoption(cleanText, sourceChannel === "oral" ? "oral" : kind);
-        return;
+
+        this.activeShadowBackup = {
+          from: targetPos,
+          originalText: "",
+          filePath: this.currentFilePath || activeMarkdownView.file.path,
+        };
+
+        // For shadow typing: use formatted text as target
+        cleanText = formattedInsert;
       }
-
-      this.activeShadowBackup = {
-        from: targetPos,
-        originalText: "",
-        filePath: this.currentFilePath || activeMarkdownView.file.path,
-      };
-
-      // For desktop shadow typing: use formatted text as target
-      cleanText = formattedInsert;
     }
 
     // Set cursor to target position

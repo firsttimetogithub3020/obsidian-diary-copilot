@@ -3708,5 +3708,90 @@ body.is-mobile .diary-copilot-panel.is-collapsed .diary-copilot-header-row-1 {
   background-color: rgba(var(--interactive-accent-rgb, 120, 80, 220), 0.16);
 }
 
+/* ==========================================================================
+   Humanistic Foldable Callout: > [!afterthought]+ Afterthought
+   ========================================================================== */
+.callout[data-callout="afterthought"] {
+  --callout-color: 180, 140, 88;
+  border: 1px solid rgba(180, 140, 88, 0.24) !important;
+  border-left: 3px solid rgba(180, 140, 88, 0.65) !important;
+  border-radius: 8px !important;
+  background-color: rgba(180, 140, 88, 0.055) !important;
+  padding: 10px 14px !important;
+  margin: 12px 0 !important;
+  box-shadow: none !important;
+}
+
+.theme-dark .callout[data-callout="afterthought"] {
+  --callout-color: 214, 180, 128;
+  border-color: rgba(214, 180, 128, 0.2) !important;
+  border-left-color: rgba(214, 180, 128, 0.55) !important;
+  background-color: rgba(214, 180, 128, 0.055) !important;
+}
+
+.callout[data-callout="afterthought"] .callout-title {
+  align-items: center;
+  gap: 6px;
+  padding: 0 !important;
+  color: var(--text-muted);
+  font-family: Georgia, "Palatino Linotype", "Book Antiqua", Cambria, "Times New Roman", serif;
+  font-size: 0.9em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.callout[data-callout="afterthought"] .callout-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  height: auto;
+}
+
+.callout[data-callout="afterthought"] .callout-icon svg {
+  display: none !important;
+}
+
+.callout[data-callout="afterthought"] .callout-icon::before {
+  content: "✦";
+  font-size: 0.95em;
+  color: rgb(var(--callout-color));
+  line-height: 1;
+}
+
+.callout[data-callout="afterthought"] .callout-title-inner {
+  font-family: Georgia, "Palatino Linotype", "Book Antiqua", Cambria, "Times New Roman", serif;
+  color: var(--text-normal);
+  opacity: 0.88;
+}
+
+.callout[data-callout="afterthought"] .callout-fold {
+  margin-left: auto;
+  color: var(--text-faint);
+}
+
+.callout[data-callout="afterthought"] .callout-content {
+  padding: 8px 0 2px !important;
+  margin-top: 6px;
+  border-top: 1px solid rgba(180, 140, 88, 0.16);
+  font-family: Georgia, "Palatino Linotype", "Book Antiqua", Cambria, "Times New Roman", serif;
+  font-size: 1.02em;
+  line-height: 1.72;
+  color: var(--text-normal);
+}
+
+.callout[data-callout="afterthought"] .callout-content p {
+  margin: 0.35em 0;
+}
+
+.callout[data-callout="afterthought"] .callout-content p:first-child {
+  margin-top: 0;
+}
+
+.callout[data-callout="afterthought"] .callout-content p:last-child {
+  margin-bottom: 0;
+}
+
+
 
 

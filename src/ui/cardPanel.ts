@@ -1377,10 +1377,10 @@ export class CardPanel {
 
     const quoteTriggerEl = qBody.createSpan({
       cls: "diary-copilot-pinned-q-quote-trigger",
-      text: `💬 R${roundNum} · `,
+      text: `✦ R${roundNum} · `,
       attr: {
-        title: "點擊將此英文提問插入筆記作為引用框 (> 💬)",
-        "aria-label": "點擊將此英文提問插入筆記作為引用框",
+        title: "點擊在筆記中建立可折疊 Afterthought 人文卡片",
+        "aria-label": "點擊在筆記中建立可折疊 Afterthought 人文卡片",
       },
     });
     quoteTriggerEl.addEventListener("click", (e) => {
@@ -1392,7 +1392,7 @@ export class CardPanel {
     const qTextEl = qBody.createSpan({
       cls: "diary-copilot-pinned-q-text",
       text: qText,
-      attr: { title: "單擊查詞 · 雙擊可將此問題插入筆記引用 (> 💬)" },
+      attr: { title: "單擊查詞 · 雙擊可在筆記中建立 Afterthought 折疊卡" },
     });
     attachWordLookup(qTextEl, this.callbacks.onWordLookup);
     qTextEl.addEventListener("dblclick", (e) => {
