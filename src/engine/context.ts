@@ -304,10 +304,15 @@ export function extractInquiryContext(docText: string, cursorOffset: number): In
   const headings: HeadingInfo[] = [];
   let hMatch: RegExpExecArray | null;
   while ((hMatch = headingRegex.exec(cleanDoc)) !== null) {
+    const headingTitle = hMatch[2].trim();
+    // Keep `#### Afterthought` attached to its parent topic section so multi-turn inquiry never splits or resets!
+    if (hMatch[1].length === 4 && /^(?:✦\s*)?Afterthought$/i.test(headingTitle)) {
+      continue;
+    }
     headings.push({
       index: hMatch.index,
       level: hMatch[1].length,
-      text: hMatch[2].trim(),
+      text: headingTitle,
     });
   }
 

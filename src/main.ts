@@ -8,6 +8,7 @@ import { SuggestionScheduler } from "./engine/scheduler";
 import { extractContextFromDoc, extractSentenceToPolish, extractParagraphToPolish, extractInquiryContext } from "./engine/context";
 import { CardPanel, forceDismissSoftKeyboard } from "./ui/cardPanel";
 import { ghostTextField, setGhostTextEffect, draftMarkField, setDraftMarkEffect } from "./ui/ghostText";
+import { afterthoughtDecoPlugin } from "./ui/afterthoughtDeco";
 import { createDiaryKeymap } from "./ui/keymap";
 import { openTodayDiary } from "./commands/openToday";
 import { tidyUpTodayDiary } from "./commands/tidyUp";
@@ -156,6 +157,7 @@ export default class DiaryCopilotPlugin extends Plugin {
     this.registerEditorExtension([
       ghostTextField,
       draftMarkField,
+      afterthoughtDecoPlugin,
       createDiaryKeymap({
         getCurrentSuggestion: () => {
           return this.isPolishMode
@@ -188,6 +190,52 @@ export default class DiaryCopilotPlugin extends Plugin {
         this.handleEditorUpdate(update);
       }),
     ]);
+
+    // Reading View Post-Processor: apply matching humanistic Afterthought card styling under `#### Afterthought`
+    this.registerMarkdownPostProcessor((el, ctx) => {
+      const h4 = el.querySelector("h4");
+      if (h4 && /^(?:✦\s*)?Afterthought$/i.test((h4.textContent || "").trim())) {
+        el.addClass("diary-copilot-rv-afterthought-heading");
+        return;
+      }
+
+      const info = ctx.getSectionInfo(el);
+      if (!info || !info.text) return;
+      const lines = info.text.split("\n");
+      const targetLine = Math.min(info.lineStart, lines.length - 1);
+      if (targetLine < 0) return;
+
+      // Skip if this block itself is a heading or horizontal rule
+      const firstLine = (lines[targetLine] || "").trim();
+      if (/^#{1,4}\s+/.test(firstLine) || /^([-*_])\1{2,}$/.test(firstLine)) {
+        return;
+      }
+
+      // Walk backwards from this block to see if it belongs to a `#### Afterthought` section
+      for (let i = targetLine - 1; i >= 0; i--) {
+        const l = lines[i].trim();
+        if (/^####\s+(?:✦\s*)?Afterthought\s*$/i.test(l)) {
+          el.addClass("diary-copilot-rv-afterthought-body");
+          // Check if this is the last body block before the next heading/divider or EOF
+          let isLastBlock = true;
+          for (let j = info.lineEnd + 1; j < lines.length; j++) {
+            const nextL = lines[j].trim();
+            if (!nextL) continue;
+            if (!/^#{1,4}\s+\S/.test(nextL) && !/^([-*_])\1{2,}$/.test(nextL)) {
+              isLastBlock = false;
+            }
+            break;
+          }
+          if (isLastBlock) {
+            el.addClass("diary-copilot-rv-afterthought-end");
+          }
+          return;
+        }
+        if (/^#{1,4}\s+\S/.test(l) || /^([-*_])\1{2,}$/.test(l)) {
+          return;
+        }
+      }
+    });
 
     // Global Key Listener for Tab (direct paste in shadow mode), Alt/Option+1/2/3/4 card selection, F4 toggle cards, and Escape unlock
     this.registerDomEvent(window, "keydown", (e: KeyboardEvent) => {
@@ -1755,14 +1803,16 @@ export default class DiaryCopilotPlugin extends Plugin {
   private isCursorInsideAfterthought(doc: string, cursor: number): boolean {
     const clamped = Math.max(0, Math.min(cursor, doc.length));
     const lines = doc.slice(0, clamped).split("\n");
-    // Walk backwards through consecutive blockquote lines (`> ...`) to check if we're inside `[!afterthought]`
     for (let i = lines.length - 1; i >= 0; i--) {
-      const trimmed = lines[i].trimStart();
-      if (!trimmed.startsWith(">")) {
-        return false;
+      const trimmed = lines[i].trim();
+      if (/^####\s+(?:✦\s*)?Afterthought\s*$/i.test(trimmed)) {
+        return true;
       }
       if (/^>\s*\[!afterthought\]/i.test(trimmed)) {
         return true;
+      }
+      if (/^#{1,4}\s+\S/.test(trimmed) || /^([-*_])\1{2,}$/.test(trimmed)) {
+        return false;
       }
     }
     return false;
@@ -1778,40 +1828,40 @@ export default class DiaryCopilotPlugin extends Plugin {
     const cursor = editorView.state.selection.main.head;
     const before = doc.slice(0, cursor);
 
-    let insertText = "";
     if (this.isCursorInsideAfterthought(doc, cursor)) {
-      // Already inside an Afterthought card -> smoothly add a new line inside the same card
-      const atLineStart = before.length === 0 || before.endsWith("\n");
-      const currentLineStart = before.lastIndexOf("\n") + 1;
-      const currentLine = before.slice(currentLineStart);
-      if (currentLine.trim() === ">") {
-        insertText = currentLine.endsWith(" ") ? "" : " ";
-      } else {
-        insertText = atLineStart ? "> " : "\n> ";
+      // Already inside `#### Afterthought` -> keep editing seamlessly right where cursor is (add a space if needed)
+      const prevChar = cursor > 0 ? doc.charAt(cursor - 1) : "";
+      if (prevChar && !/\s/.test(prevChar)) {
+        editorView.dispatch({
+          changes: { from: cursor, to: cursor, insert: " " },
+          selection: { anchor: cursor + 1 },
+          userEvent: "input",
+        });
       }
-    } else {
-      // Create a clean, foldable humanistic Afterthought callout card (no AI prompt text, pure Afterthought!)
-      const prefix =
-        before.length === 0
-          ? ""
-          : before.endsWith("\n\n")
-            ? ""
-            : before.endsWith("\n")
-              ? "\n"
-              : "\n\n";
-      insertText = `${prefix}> [!afterthought]+ Afterthought\n> `;
+      activeMarkdownView.editor?.focus();
+      new Notice("✦ 已在 Afterthought 區塊內，可直接接續書寫", 1500);
+      return;
     }
 
-    if (insertText.length > 0) {
-      editorView.dispatch({
-        changes: { from: cursor, to: cursor, insert: insertText },
-        selection: { anchor: cursor + insertText.length },
-        userEvent: "input",
-      });
-    }
+    // Insert clean `#### Afterthought` (nested in Outline, zero `>`, zero folding, free multi-paragraph editing!)
+    const prefix =
+      before.length === 0
+        ? ""
+        : before.endsWith("\n\n")
+          ? ""
+          : before.endsWith("\n")
+            ? "\n"
+            : "\n\n";
+    const insertText = `${prefix}#### Afterthought\n`;
+
+    editorView.dispatch({
+      changes: { from: cursor, to: cursor, insert: insertText },
+      selection: { anchor: cursor + insertText.length },
+      userEvent: "input",
+    });
 
     activeMarkdownView.editor?.focus();
-    new Notice("✦ 已開啟 Afterthought 折疊卡，可直接開始書寫", 1800);
+    new Notice("✦ 已開啟 Afterthought，可直接書寫多句或多段", 1800);
   }
 
   async handleInquiryPrompt() {
@@ -2252,7 +2302,7 @@ export default class DiaryCopilotPlugin extends Plugin {
       const from = Math.max(0, Math.min(rep.from, docLength));
       const to = Math.max(from, Math.min(rep.to, docLength));
       const originalText = rep.originalText;
-      const afterthoughtPrefixMatch = rep.cardText.match(/^(\n*> \[!afterthought\]\+ Afterthought\n> )/);
+      const afterthoughtPrefixMatch = rep.cardText.match(/^(\n*#### Afterthought\n)/);
       const switchedText = afterthoughtPrefixMatch ? `${afterthoughtPrefixMatch[1]}${cleanText}` : cleanText;
 
       editorView.dispatch({
@@ -2432,7 +2482,8 @@ export default class DiaryCopilotPlugin extends Plugin {
       targetPos = snap.pos;
 
       // When adopting an English reflection following a Chinese paragraph in Inquiry Mode,
-      // automatically wrap inside a foldable humanistic `> [!afterthought]+ Afterthought` callout (if not already inside one)!
+      // automatically open a clean `#### Afterthought` section (if not already inside one)!
+      // Once inside `#### Afterthought`, subsequent adoptions append with a single space on the same line (user handles newlines).
       const shouldWrapAfterthought =
         !!this.cardPanel?.hasPinnedInquiry() &&
         !!this.inquirySession?.isChineseDominant &&
@@ -2448,7 +2499,7 @@ export default class DiaryCopilotPlugin extends Plugin {
               : before.endsWith("\n")
                 ? "\n"
                 : "\n\n";
-        const framePrefix = `${leadPrefix}> [!afterthought]+ Afterthought\n> `;
+        const framePrefix = `${leadPrefix}#### Afterthought\n`;
 
         if (shouldDirectPaste) {
           this.activeShadowBackup = null;
@@ -2471,16 +2522,16 @@ export default class DiaryCopilotPlugin extends Plugin {
               filePath: this.currentFilePath || activeMarkdownView.file.path,
             };
             this.cardPanel?.setToggledState(cardIdx, "replace");
-            new Notice("✦ 已收入 Afterthought 折疊卡（再次點擊可復原）", 1500);
+            new Notice("✦ 已收入 Afterthought（再次點擊可復原）", 1500);
           } else {
             this.cardPanel?.renderIdleState();
-            new Notice("✦ 已收入 Afterthought 折疊卡！", 1500);
+            new Notice("✦ 已收入 Afterthought！", 1500);
           }
           this.recordAdoption(cleanText, sourceChannel === "oral" ? "oral" : kind);
           return;
         }
 
-        // Shadow typing inside new Afterthought card: insert frame, place cursor inside, show ghost text!
+        // Shadow typing inside new Afterthought section: insert `#### Afterthought\n`, place cursor right below, show ghost text!
         this.activeShadowBackup = {
           from: targetPos,
           originalText: "",

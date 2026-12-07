@@ -3792,6 +3792,142 @@ body.is-mobile .diary-copilot-panel.is-collapsed .diary-copilot-header-row-1 {
   margin-bottom: 0;
 }
 
+/* ==========================================================================
+   Free-Editing Humanistic Afterthought Section: `#### Afterthought`
+   (Zero folding, zero `>` markers, seamless multi-paragraph editing!)
+   ========================================================================== */
+.cm-line.diary-copilot-afterthought-line {
+  background-color: rgba(180, 140, 88, 0.055) !important;
+  border-left: 3px solid rgba(180, 140, 88, 0.65) !important;
+  border-right: 1px solid rgba(180, 140, 88, 0.2) !important;
+  padding-left: 14px !important;
+  padding-right: 14px !important;
+}
+
+.theme-dark .cm-line.diary-copilot-afterthought-line {
+  background-color: rgba(214, 180, 128, 0.055) !important;
+  border-left-color: rgba(214, 180, 128, 0.55) !important;
+  border-right-color: rgba(214, 180, 128, 0.18) !important;
+}
+
+.cm-line.diary-copilot-afterthought-heading {
+  padding-top: 9px !important;
+  padding-bottom: 5px !important;
+  border-top: 1px solid rgba(180, 140, 88, 0.2) !important;
+  border-top-right-radius: 8px;
+  font-family: Georgia, "Palatino Linotype", "Book Antiqua", Cambria, "Times New Roman", serif !important;
+  font-size: 0.92em !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.06em !important;
+}
+
+.theme-dark .cm-line.diary-copilot-afterthought-heading {
+  border-top-color: rgba(214, 180, 128, 0.18) !important;
+}
+
+.cm-line.diary-copilot-afterthought-heading:not(.cm-active)::before {
+  content: "✦ ";
+  color: rgba(180, 140, 88, 0.85);
+  font-weight: 600;
+}
+
+.theme-dark .cm-line.diary-copilot-afterthought-heading:not(.cm-active)::before {
+  color: rgba(214, 180, 128, 0.85);
+}
+
+.cm-line.diary-copilot-afterthought-heading .cm-header-4 {
+  font-family: Georgia, "Palatino Linotype", "Book Antiqua", Cambria, "Times New Roman", serif !important;
+  font-size: 0.95em !important;
+  color: var(--text-muted) !important;
+  letter-spacing: 0.06em !important;
+}
+
+.cm-line.diary-copilot-afterthought-body {
+  font-family: Georgia, "Palatino Linotype", "Book Antiqua", Cambria, "Times New Roman", serif !important;
+  font-size: 1.03em !important;
+  line-height: 1.72 !important;
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+}
+
+.cm-line.diary-copilot-afterthought-end {
+  padding-bottom: 10px !important;
+  border-bottom: 1px solid rgba(180, 140, 88, 0.2) !important;
+  border-bottom-right-radius: 8px;
+}
+
+.theme-dark .cm-line.diary-copilot-afterthought-end {
+  border-bottom-color: rgba(214, 180, 128, 0.18) !important;
+}
+
+/* Reading View parity for `#### Afterthought` */
+.diary-copilot-rv-afterthought-heading {
+  background-color: rgba(180, 140, 88, 0.055);
+  border-left: 3px solid rgba(180, 140, 88, 0.65);
+  border-top: 1px solid rgba(180, 140, 88, 0.2);
+  border-right: 1px solid rgba(180, 140, 88, 0.2);
+  border-top-right-radius: 8px;
+  padding: 9px 14px 4px;
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+.diary-copilot-rv-afterthought-heading h4 {
+  margin: 0 !important;
+  font-family: Georgia, "Palatino Linotype", "Book Antiqua", Cambria, "Times New Roman", serif !important;
+  font-size: 0.92em !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.06em !important;
+  color: var(--text-muted) !important;
+}
+
+.diary-copilot-rv-afterthought-heading h4::before {
+  content: "✦ ";
+  color: rgba(180, 140, 88, 0.85);
+}
+
+.diary-copilot-rv-afterthought-body {
+  background-color: rgba(180, 140, 88, 0.055);
+  border-left: 3px solid rgba(180, 140, 88, 0.65);
+  border-right: 1px solid rgba(180, 140, 88, 0.2);
+  padding: 4px 14px 8px;
+  margin: 0;
+  font-family: Georgia, "Palatino Linotype", "Book Antiqua", Cambria, "Times New Roman", serif;
+  font-size: 1.03em;
+  line-height: 1.72;
+}
+
+.diary-copilot-rv-afterthought-body p {
+  margin: 0.3em 0;
+}
+
+.diary-copilot-rv-afterthought-end {
+  border-bottom: 1px solid rgba(180, 140, 88, 0.2);
+  border-bottom-right-radius: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+}
+
+.theme-dark .diary-copilot-rv-afterthought-end {
+  border-bottom-color: rgba(214, 180, 128, 0.18);
+}
+
+.theme-dark .diary-copilot-rv-afterthought-heading,
+.theme-dark .diary-copilot-rv-afterthought-body {
+  background-color: rgba(214, 180, 128, 0.055);
+  border-left-color: rgba(214, 180, 128, 0.55);
+  border-right-color: rgba(214, 180, 128, 0.18);
+}
+
+.theme-dark .diary-copilot-rv-afterthought-heading {
+  border-top-color: rgba(214, 180, 128, 0.18);
+}
+
+.theme-dark .diary-copilot-rv-afterthought-heading h4::before {
+  color: rgba(214, 180, 128, 0.85);
+}
+
+
 
 
 
