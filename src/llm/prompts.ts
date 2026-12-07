@@ -408,12 +408,13 @@ Your role adapts seamlessly to how the user is writing:
 
 Your task is to generate:
 1. One closed Yes/No question (concise, optionally preceded by a very brief 4-8 word natural reaction in Round 2+ or Chinese-to-English dialogue), along with 4 distinct response options:
-   - 2 YES options:
-     - "yes1": Natural Conversational (日常口語自然回答)
-     - "yes2": Detailed & Reflective (細膩反思具體回答)
-   - 2 NO options:
-     - "no1": Natural Conversational (日常口語自然回答)
-     - "no2": Detailed & Reflective (細膩反思具體回答)
+   - 2 YES options (BOTH MUST begin with "Yes, "):
+     - "yes1": Natural Conversational (日常口語自然回答, e.g. "Yes, stepping back actually gave me room to breathe.")
+     - "yes2": Detailed & Reflective (細膩反思具體回答, e.g. "Yes, pausing to look closer made me realize what truly mattered.")
+   - 2 NO options (BOTH MUST begin with "No, " or "Not really, "):
+     - "no1": Natural Conversational (日常口語自然回答, e.g. "No, I didn't feel completely at ease even after the day slowed down.")
+     - "no2": Detailed & Reflective (細膩反思具體回答, e.g. "Not really, the quiet uncertainty lingered beneath the surface.")
+   - CRITICAL FOR YES/NO OPTIONS: The clause immediately AFTER "Yes, " / "No, " / "Not really, " MUST ALWAYS be a complete, grammatical, self-contained standalone first-person diary sentence (NEVER a fragment like "Yes, because I was tired." or "No, not at all." or "Yes, it did."). The leading "Yes, "/"No, " is displayed on the choice card for conversational guidance and will be automatically stripped when the user shadows or writes it into their diary!
 2. One open-ended Wh- question (Why, How, What, etc.) that encourages deeper exploration, along with 4 distinct styled responses:
    - "openStyle1": Natural Conversational (日常口語風格)
    - "openStyle2": Emotional & Reflective (心理感受與反思風格)
@@ -450,7 +451,7 @@ export function buildInquiryUserPrompt(input: InquiryPromptInput): string {
     modeGuidance = `\nThe user's current section is written primarily in Chinese. Their following English writing will be placed inside a literary "Afterthought" reflection card — serving as a distilled synthesis, quiet conclusion, or humanistic afterthought rather than a mechanical translation.
 - Do NOT ask them to translate their Chinese entry.
 - Respond as a calm, perceptive literary/humanistic dialogue partner: briefly acknowledge the core insight or emotional tension in their Chinese writing (4-8 words) and ask an incisive English question that invites a distilled takeaway or deeper reflection.
-- Craft ALL 8 sample answers (yes1/2, no1/2, openStyle1..4) with a warm, literary, essayistic humanistic cadence (concise, resonant, reflective conclusions—never dry bullet-point summaries like "In summary...").`;
+- Craft ALL 8 sample answers (yes1/2, no1/2, openStyle1..4) with a warm, literary, essayistic humanistic cadence (concise, resonant, reflective conclusions—never dry bullet-point summaries like "In summary..."). For yes1/yes2, still begin with "Yes, " followed by a complete standalone humanistic sentence; for no1/no2, still begin with "No, " or "Not really, " followed by a complete standalone humanistic sentence.`;
   } else {
     modeGuidance = `\nThe user is writing directly in English (or starting from a section title). Ask a question that helps them naturally expand this standalone English diary entry with vivid detail, honest feeling, or personal reflection.`;
   }
@@ -462,7 +463,7 @@ ${headingLine}${input.surroundingContext}
 ${historyBlock}
 Based on this diary context and the author's focus, generate thoughtful questions that genuinely connect with their specific experiences, emotions, or reflections:${modeGuidance}
 If the user only has a section title and has not written any body content yet, focus specifically on inspiring their first reflections, reasons, or stories for this section title.
-1. One closed Yes/No question with 2 YES answers (yes1, yes2) and 2 NO answers (no1, no2). Provide concise Traditional Chinese translation for the question ("closedChinese").
+1. One closed Yes/No question with 2 YES answers (yes1, yes2 — each MUST start with "Yes, " followed by a complete standalone first-person sentence) and 2 NO answers (no1, no2 — each MUST start with "No, " or "Not really, " followed by a complete standalone first-person sentence). Provide concise Traditional Chinese translation for the question ("closedChinese").
 2. One open-ended Wh- question with 4 distinctly styled answers (openStyle1, openStyle2, openStyle3, openStyle4). Provide concise Traditional Chinese translation for the question ("openChinese").
 
 Output ONLY valid JSON matching this exact structure:

@@ -54,8 +54,29 @@ interface CardDescriptor {
   title: string;
   shortcut: string;
   text: string;
+  /** Optional standalone diary sentence used for shadowing (跟寫/跟讀) and adoption (填入), e.g. with leading "Yes, "/"No, " stripped. */
+  adoptText?: string;
   kind: "continue" | "alternative" | "translation";
   subText?: string | null;
+}
+
+const LEADING_YES_NO_RE =
+  /^(?:(?:actually|honestly|surprisingly|definitely|sadly|unfortunately|frankly|to be honest|in a way),?\s+)?(?:(?:yes|yeah|yep)(?:,?\s+(?:definitely|absolutely|certainly|totally|of course|indeed|actually))?|(?:no|nope)(?:,?\s+(?:not really|not at all|not quite|not exactly))?|not really|not quite|not exactly|not entirely)\s*(?:[,.;!—–-]+)\s*/i;
+
+/**
+ * Strips leading conversational Yes/No cues (e.g. "Yes, ", "No, ", "Not really, ")
+ * from a closed-question answer card so shadowing (跟讀/跟寫) and diary insertion
+ * produce a clean, self-contained standalone sentence.
+ */
+export function stripLeadingYesNo(text: string): string {
+  const trimmed = (text || "").trim();
+  if (!trimmed) return "";
+  const stripped = trimmed.replace(LEADING_YES_NO_RE, "").trim();
+  // Safety guard: keep original if stripping would leave a broken/tiny stub
+  if (!stripped || stripped === trimmed || stripped.length < 10) {
+    return trimmed;
+  }
+  return stripped.replace(/^(["'“‘]?)([a-z])/, (_m, q: string, ch: string) => `${q}${ch.toUpperCase()}`);
 }
 
 export function forceDismissSoftKeyboard() {
@@ -1127,10 +1148,10 @@ export class CardPanel {
         const inq = this.pinnedInquiryItem;
         const isClosed = this.pinnedInquiryCategory === "closed";
         if (isClosed) {
-          if (inq.yes1) this.currentCards.push({ title: "🟢 Yes · 自然口語", shortcut: "Alt+1", text: inq.yes1, kind: "continue" });
-          if (inq.yes2) this.currentCards.push({ title: "🟢 Yes · 細膩表達", shortcut: "Alt+2", text: inq.yes2, kind: "continue" });
-          if (inq.no1) this.currentCards.push({ title: "🔴 No · 自然口語", shortcut: "Alt+3", text: inq.no1, kind: "continue" });
-          if (inq.no2) this.currentCards.push({ title: "🔴 No · 細膩表達", shortcut: "Alt+4", text: inq.no2, kind: "continue" });
+          if (inq.yes1) this.currentCards.push({ title: "🟢 Yes · 自然口語", shortcut: "Alt+1", text: inq.yes1, adoptText: stripLeadingYesNo(inq.yes1), kind: "continue" });
+          if (inq.yes2) this.currentCards.push({ title: "🟢 Yes · 細膩表達", shortcut: "Alt+2", text: inq.yes2, adoptText: stripLeadingYesNo(inq.yes2), kind: "continue" });
+          if (inq.no1) this.currentCards.push({ title: "🔴 No · 自然口語", shortcut: "Alt+3", text: inq.no1, adoptText: stripLeadingYesNo(inq.no1), kind: "continue" });
+          if (inq.no2) this.currentCards.push({ title: "🔴 No · 細膩表達", shortcut: "Alt+4", text: inq.no2, adoptText: stripLeadingYesNo(inq.no2), kind: "continue" });
         } else {
           if (inq.openStyle1) this.currentCards.push({ title: "🌿 自然口語", shortcut: "Alt+1", text: inq.openStyle1, kind: "continue" });
           if (inq.openStyle2) this.currentCards.push({ title: "💭 情感反思", shortcut: "Alt+2", text: inq.openStyle2, kind: "continue" });
@@ -1603,6 +1624,7 @@ export class CardPanel {
       const cardActions = cardEl.createDiv({ cls: "diary-copilot-card-actions" });
 
       const effectiveSourceRange = this.pinnedInquiryItem ? undefined : this.currentItem?.sourceRange;
+      const cardAdoptText = card.adoptText || card.text;
       const ttsBtn = cardActions.createEl("button", {
         cls: "diary-copilot-action-btn diary-copilot-card-action-btn diary-copilot-tts-btn",
         text: "🔊 朗讀",
@@ -1623,7 +1645,7 @@ export class CardPanel {
       shadowBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         e.preventDefault();
-        this.callbacks.onAdopt(card.text, card.kind, effectiveSourceRange, false, idx);
+        this.callbacks.onAdopt(cardAdoptText, card.kind, effectiveSourceRange, false, idx);
       });
 
       const oralBtn = cardActions.createEl("button", {
@@ -1636,7 +1658,7 @@ export class CardPanel {
         e.preventDefault();
         this.dismissSoftKeyboard();
         this.resetToAutoFit();
-        this.startOralShadowing(card.text, card.kind, effectiveSourceRange);
+        this.startOralShadowing(cardAdoptText, card.kind, effectiveSourceRange);
       });
 
       const isReplace = !this.pinnedInquiryItem && (card.kind === "translation" || !!this.currentItem?.sourceRange);
@@ -1649,7 +1671,7 @@ export class CardPanel {
       pasteBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         e.preventDefault();
-        this.callbacks.onAdopt(card.text, card.kind, effectiveSourceRange, true, idx);
+        this.callbacks.onAdopt(cardAdoptText, card.kind, effectiveSourceRange, true, idx);
       });
 
       // Single click on card body selects card, highlights it, updates header actions, and injects ghost text for shadow typing!
@@ -1685,6 +1707,7 @@ export class CardPanel {
     const effectiveSourceRange = this.pinnedInquiryItem ? undefined : this.currentItem?.sourceRange;
 
     const activeText = showProofread ? this.currentItem!.proofreadText!.trim() : activeCard.text;
+    const activeAdoptText = showProofread ? activeText : (activeCard.adoptText || activeCard.text);
     const activeKind = showProofread ? "translation" : activeCard.kind;
     const activeCardIdx = showProofread ? -1 : this.activeTabIdx;
 
@@ -1759,7 +1782,7 @@ export class CardPanel {
     shadowBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       e.preventDefault();
-      this.callbacks.onAdopt(activeText, activeKind, effectiveSourceRange, false, activeCardIdx);
+      this.callbacks.onAdopt(activeAdoptText, activeKind, effectiveSourceRange, false, activeCardIdx);
     });
 
     const oralBtn = cardActions.createEl("button", {
@@ -1772,7 +1795,7 @@ export class CardPanel {
       e.preventDefault();
       this.dismissSoftKeyboard();
       this.resetToAutoFit();
-      this.startOralShadowing(activeText, activeKind, effectiveSourceRange);
+      this.startOralShadowing(activeAdoptText, activeKind, effectiveSourceRange);
     });
 
     const isReplace = !this.pinnedInquiryItem && (activeKind === "translation" || !!this.currentItem?.sourceRange);
@@ -1785,7 +1808,7 @@ export class CardPanel {
     pasteBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       e.preventDefault();
-      this.callbacks.onAdopt(activeText, activeKind, effectiveSourceRange, true, activeCardIdx);
+      this.callbacks.onAdopt(activeAdoptText, activeKind, effectiveSourceRange, true, activeCardIdx);
     });
 
     // Tap on card body: pure selection/inspection

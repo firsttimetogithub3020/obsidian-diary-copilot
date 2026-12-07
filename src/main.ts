@@ -808,7 +808,7 @@ export default class DiaryCopilotPlugin extends Plugin {
       const fileChanged = this.currentFilePath !== (activeMarkdownView.file?.path || "");
 
       if (isNewView || !this.cardPanel) {
-        this.rollbackShadowBackup();
+        this.commitShadowState();
         this.commitReplaceState();
         this.resetInquirySession();
         this.cardPanel?.destroy();
@@ -835,13 +835,16 @@ export default class DiaryCopilotPlugin extends Plugin {
             this.handleInquiryPrompt();
           },
           onInquiryClear: () => {
+            this.commitShadowState();
+            this.commitReplaceState();
             this.resetInquirySession();
           },
           onInsertInquiryQuote: (questionText: string) => {
             this.insertInquiryQuoteIntoEditor(questionText);
           },
           onClose: () => {
-            this.rollbackShadowBackup();
+            this.commitShadowState();
+            this.commitReplaceState();
             this.toggleCopilotInCurrentNote();
           },
           onCheckUpdate: () => {
@@ -1366,6 +1369,19 @@ export default class DiaryCopilotPlugin extends Plugin {
       return;
     }
 
+    // Auto-commit shadow typing state the instant ghostTextField finishes (completed sentence, Enter, or cursor left anchor)
+    if (this.scheduler.isShadowMode()) {
+      const ghostState = update.state.field(ghostTextField, false);
+      if (!ghostState || ghostState.targetText === null) {
+        this.activeShadowBackup = null;
+        this.scheduler.clear();
+        this.cardPanel?.setToggledState(null, null);
+      }
+    } else if (this.activeShadowBackup) {
+      // Never retain an orphaned shadow backup when shadow mode is not active
+      this.activeShadowBackup = null;
+    }
+
     // Auto-commit active replace state (方案 1 + 方案 3)
     if (this.activeReplaceState) {
       const rep = this.activeReplaceState;
@@ -1531,6 +1547,7 @@ export default class DiaryCopilotPlugin extends Plugin {
   }
 
   async handlePolishSentence(explicitText?: string, explicitRange?: { from: number; to: number }) {
+    this.commitShadowState();
     this.commitReplaceState();
     this.selectionPopover?.hide();
     const activeMarkdownView = this.getActiveMarkdownView();
@@ -1819,6 +1836,8 @@ export default class DiaryCopilotPlugin extends Plugin {
   }
 
   private insertInquiryQuoteIntoEditor(_questionText: string) {
+    this.commitShadowState();
+    this.commitReplaceState();
     const activeMarkdownView = this.getActiveMarkdownView();
     if (!activeMarkdownView || !activeMarkdownView.file) return;
     const editorView = this.getEditorView();
@@ -1865,6 +1884,7 @@ export default class DiaryCopilotPlugin extends Plugin {
   }
 
   async handleInquiryPrompt() {
+    this.commitShadowState();
     this.commitReplaceState();
     const activeMarkdownView = this.getActiveMarkdownView();
     if (!activeMarkdownView || !activeMarkdownView.file) {
@@ -1901,9 +1921,9 @@ export default class DiaryCopilotPlugin extends Plugin {
           openQuestion: "What was the most meaningful or memorable thing that happened to you today?",
           openChinese: "今天發生了什麼最有意義、或是最讓你印象深刻的事？",
           yes1: "Yes, something really special happened today that made my whole day.",
-          yes2: "Actually yes, I had an unexpected conversation that changed my perspective.",
+          yes2: "Actually, yes — I had an unexpected conversation that changed my perspective.",
           no1: "Not really, today was pretty calm and followed my usual routine.",
-          no2: "To be honest, it was just a quiet, low-key day without much drama.",
+          no2: "No, it was just a quiet, low-key day without much drama.",
           openStyle1: "The most memorable thing was definitely catching up with an old friend.",
           openStyle2: "What struck me today was how much progress I've made on my personal goals.",
           openStyle3: "I found myself reflecting deeply on my priorities and what truly matters.",
@@ -1916,8 +1936,8 @@ export default class DiaryCopilotPlugin extends Plugin {
           openQuestion: "Who did you spend the most time with today, and what did you talk about?",
           openChinese: "今天你花最多時間和誰在一起，你們聊了些什麼？",
           yes1: "Yes, I got a pleasant surprise from a friend that really brightened my mood.",
-          yes2: "Surprisingly yes, things turned out much better than I had anticipated.",
-          no1: "No surprises today, everything was quite predictable and straightforward.",
+          yes2: "Surprisingly, yes — things turned out much better than I had anticipated.",
+          no1: "No, everything was quite predictable and straightforward today.",
           no2: "Not really, it was just another regular working day for me.",
           openStyle1: "I spent most of my time discussing work projects with my colleagues.",
           openStyle2: "I had a heartwarming dinner conversation with my family about our plans.",
@@ -2103,6 +2123,15 @@ export default class DiaryCopilotPlugin extends Plugin {
     }
   }
 
+  private commitShadowState() {
+    this.activeShadowBackup = null;
+    if (this.scheduler.isShadowMode()) {
+      this.scheduler.clear();
+    }
+    this.clearGhostText();
+    this.cardPanel?.setToggledState(null, null);
+  }
+
   private commitReplaceState() {
     if (!this.activeReplaceState) return;
     this.activeReplaceState = null;
@@ -2146,7 +2175,7 @@ export default class DiaryCopilotPlugin extends Plugin {
       const item = this.isPolishMode
         ? this.currentPolishItem
         : (this.cardPanel?.getCurrentItem() || this.scheduler.getCurrentSuggestion());
-      this.adoptSuggestion(card.text, card.kind, item?.sourceRange, false, "keyboard", cardNumber - 1);
+      this.adoptSuggestion(card.adoptText || card.text, card.kind, item?.sourceRange, false, "keyboard", cardNumber - 1);
       return true;
     }
 
@@ -2252,6 +2281,11 @@ export default class DiaryCopilotPlugin extends Plugin {
 
     let cleanText = text.trim();
     if (!cleanText) return;
+
+    // Safety guard: never allow an orphaned shadow backup to wipe already-committed text (e.g., Afterthought R1)
+    if (this.activeShadowBackup && !this.scheduler.isShadowMode()) {
+      this.activeShadowBackup = null;
+    }
 
     const shouldDirectPaste = isDirectPaste;
 
