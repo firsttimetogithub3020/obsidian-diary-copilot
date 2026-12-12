@@ -4125,3 +4125,24 @@ li.diary-copilot-rv-review-note-item strong {
 
 
 
+
+/* Clickable "switch to 4 rewrite cards" hint inside proofread view (touch-friendly on Android tablets / iPad) */
+button.key-hint.diary-copilot-proofread-switch-hint {
+  cursor: pointer;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  box-shadow: none;
+  height: auto;
+  line-height: 1.4;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 0.78em;
+  color: var(--text-muted);
+}
+
+button.key-hint.diary-copilot-proofread-switch-hint:hover,
+button.key-hint.diary-copilot-proofread-switch-hint:active {
+  color: var(--interactive-accent);
+  border-color: var(--interactive-accent);
+  background: var(--background-modifier-hover);
+}

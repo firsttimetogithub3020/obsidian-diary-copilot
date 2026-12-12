@@ -1519,7 +1519,17 @@ export class CardPanel {
           ? "🩹 原段微調 · 文法與語流校對"
           : "🩹 原句微調 · 文法與自然度校對",
     });
-    titleGroup.createSpan({ cls: "key-hint", text: "Alt+0 切換 4 張改寫" });
+    const switchHintBtn = titleGroup.createEl("button", {
+      cls: "key-hint diary-copilot-proofread-switch-hint",
+      text: Platform.isMobile ? "✨ 切換 4 張改寫" : "Alt+0 切換 4 張改寫",
+      attr: { title: "切換回 4 種進階改寫字卡 (Alt+0)" },
+    });
+    switchHintBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      this.dismissSoftKeyboard();
+      this.toggleProofreadView();
+    });
 
     const cardActions = topRow.createDiv({ cls: "diary-copilot-card-actions" });
 
@@ -1990,15 +2000,17 @@ export class CardPanel {
       });
 
       // 3b. Desktop Option 2: In-place Proofread ⇄ 4-Cards toggle right inside existing header row (0px extra height!)
-      const isWideDesktop = !Platform.isMobile && (this.contentAreaEl?.clientWidth || window.innerWidth) >= 640;
-      if (isWideDesktop && this.hasProofreadContent()) {
+      // Must match the content-area layout condition exactly (width >= 640 & multi-card), so Android tablets / iPad get this toggle too!
+      const isWideLayout =
+        (this.contentAreaEl?.clientWidth || window.innerWidth) >= 640 && this.currentCards.length > 1;
+      if (isWideLayout && this.hasProofreadContent()) {
         const scope = this.currentItem?.polishScope || "sentence";
         const proofLabel = scope === "fragment" ? "選詞微調" : scope === "paragraph" ? "原段微調" : "原句微調";
         const proofToggleBtn = this.headerSysEl.createEl("button", {
           cls: `diary-copilot-action-btn diary-copilot-proofread-toggle-btn ${this.isShowingProofread ? "is-showing-proofread" : ""}`,
-          text: this.isShowingProofread
-            ? "✨ 看 4 張改寫 (Alt+0)"
-            : `🩹 ${proofLabel} (Alt+0)`,
+          text: Platform.isMobile
+            ? (this.isShowingProofread ? "✨ 4 張改寫" : `🩹 ${proofLabel}`)
+            : (this.isShowingProofread ? "✨ 看 4 張改寫 (Alt+0)" : `🩹 ${proofLabel} (Alt+0)`),
           attr: {
             "aria-label": this.isShowingProofread ? "切換回 4 種進階改寫字卡 (Alt+0)" : "切換到保留原句的文法與自然度微調 (Alt+0)",
             title: this.isShowingProofread ? "切換回 4 種進階改寫字卡 (Alt+0)" : "切換到保留原句的文法與自然度微調 (Alt+0)",
