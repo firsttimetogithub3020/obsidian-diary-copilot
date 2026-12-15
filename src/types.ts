@@ -31,6 +31,46 @@ export interface PluginSettings {
   collapsedHeight?: number;
   enableSelectionLookup: boolean;
   showRibbonIcon: boolean;
+  studyFeedUrl?: string;
+  includeWeakWordsInInquiry?: boolean;
+}
+
+export interface StudyFeedItem {
+  id: string;
+  source: "gept" | "podcast" | "journal" | "vocab";
+  sourceLabel: string;
+  title: string;
+  level?: string | null;
+  studiedDate: string;
+  studiedAt?: string;
+  studiedToday: boolean;
+  excerpt: string;
+  difficultWords: string[];
+}
+
+export interface StudyVocabWord {
+  word: string;
+  meaning: string;
+  kind?: "word" | "phrase";
+}
+
+export interface StudyFeedResponse {
+  accountEmail: string;
+  todayDate: string;
+  hasStudiedToday: boolean;
+  items: StudyFeedItem[];
+  vocabWords: StudyVocabWord[];
+}
+
+export interface StoredSectionStudyContext {
+  topicId: string;
+  source: "gept" | "podcast" | "journal" | "vocab";
+  sourceLabel: string;
+  title: string;
+  excerpt: string;
+  difficultWords: string[];
+  targetWeakWords: string[];
+  savedDate: string;
 }
 
 export interface SuggestionItem {
@@ -88,4 +128,6 @@ export interface PluginData {
     lastUpdated: string; // YYYY-MM-DD
   };
   usage: Record<string, DayUsage>; // Keyed by YYYY-MM-DD
+  usedStudyTopicIds?: Record<string, string>; // topicId -> YYYY-MM-DD
+  sectionStudyContexts?: Record<string, StoredSectionStudyContext>; // `${filePath}::${sectionHeading}` -> context
 }

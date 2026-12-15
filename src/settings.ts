@@ -1,6 +1,7 @@
 import { App, PluginSettingTab, Setting, Notice } from "obsidian";
 import type DiaryCopilotPlugin from "./main";
 import { PluginSettings, DiaryTone, EnglishLevel } from "./types";
+import { fetchStudyFeed, clearStudyFeedCache } from "./services/studyFeed";
 
 export const DEFAULT_SETTINGS: PluginSettings = {
   geminiApiKey: "",
@@ -22,6 +23,8 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   collapsedHeight: 60,
   enableSelectionLookup: true,
   showRibbonIcon: true,
+  studyFeedUrl: "",
+  includeWeakWordsInInquiry: true,
 };
 
 export const DIARY_TONE_OPTIONS: { id: DiaryTone; label: string; desc: string }[] = [
@@ -168,6 +171,55 @@ export class DiaryCopilotSettingTab extends PluginSettingTab {
             btn.setButtonText("測試連線").setDisabled(false);
           }
         });
+      });
+
+    // Learning Web App Connection (GEPT / Podcast / Journal)
+    new Setting(containerEl)
+      .setName("學習網頁連線網址（GEPT / Podcast / Journal）")
+      .setDesc("從學習網頁「設定」頁複製你的個人連線網址貼到此處，即可在空白日記按「❓ 提問」挑選今日已精讀文章或待學習單字來聊英文日記（兩帳號各自獨立）。")
+      .addText((text) => {
+        text
+          .setPlaceholder("https://.../api/copilot/...")
+          .setValue(this.plugin.settings.studyFeedUrl || "")
+          .onChange(async (val) => {
+            this.plugin.settings.studyFeedUrl = val.trim();
+            clearStudyFeedCache();
+            await this.plugin.saveSettings();
+          });
+      })
+      .addButton((btn) => {
+        btn.setButtonText("測試連線").onClick(async () => {
+          const url = (this.plugin.settings.studyFeedUrl || "").trim();
+          if (!url) {
+            new Notice("請先貼上學習網頁連線網址");
+            return;
+          }
+          btn.setButtonText("連線中...").setDisabled(true);
+          try {
+            const feed = await fetchStudyFeed(url, { forceRefresh: true });
+            const todayCount = feed.items.filter((i) => i.studiedToday).length;
+            new Notice(
+              `✅ 已連線（${feed.accountEmail}）：今日已精讀 ${todayCount} 篇、近期共 ${feed.items.length} 篇、待學習單字 ${feed.vocabWords.length} 個`,
+              4500
+            );
+          } catch (e: any) {
+            new Notice(`❌ 連線失敗：${e?.message || e}`, 4000);
+          } finally {
+            btn.setButtonText("測試連線").setDisabled(false);
+          }
+        });
+      });
+
+    new Setting(containerEl)
+      .setName("回答建議卡自然融入待學習單字")
+      .setDesc("從學習網頁主題展開提問時，適度在範例回答卡裡帶入 1–2 個你的近期弱點單字，方便跟打消化。")
+      .addToggle((toggle) => {
+        toggle
+          .setValue(this.plugin.settings.includeWeakWordsInInquiry !== false)
+          .onChange(async (val) => {
+            this.plugin.settings.includeWeakWordsInInquiry = val;
+            await this.plugin.saveSettings();
+          });
       });
 
     // Copilot Operating Mode

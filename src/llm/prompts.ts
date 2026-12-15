@@ -1,4 +1,4 @@
-import { EnglishLevel, DiaryTone } from "../types";
+import { EnglishLevel, DiaryTone, StoredSectionStudyContext } from "../types";
 
 export interface SuggestionPromptInput {
   englishLevel: EnglishLevel;
@@ -416,6 +416,7 @@ export interface InquiryPromptInput {
   round?: number;
   previousTurns?: InquiryTurnHistory[];
   isChineseDominant?: boolean;
+  studyContext?: StoredSectionStudyContext | null;
 }
 
 export function buildInquirySystemPrompt(level: EnglishLevel, tone: DiaryTone = "casual"): string {
@@ -475,12 +476,40 @@ export function buildInquiryUserPrompt(input: InquiryPromptInput): string {
     modeGuidance = `\nThe user is writing directly in English (or starting from a section title). Ask a question that helps them naturally expand this standalone English diary entry with vivid detail, honest feeling, or personal reflection.`;
   }
 
+  let studyBlock = "";
+  let studyGuidance = "";
+  if (input.studyContext) {
+    const sc = input.studyContext;
+    if (sc.source === "vocab") {
+      const targetList = (sc.targetWeakWords || []).join(", ");
+      studyBlock = `\n<study_vocabulary>\nTarget review words/phrases from the user's learning deck: ${targetList}\n</study_vocabulary>\n`;
+      studyGuidance =
+        roundNum === 1
+          ? `\nSTUDY VOCABULARY MODE: The user wants to practice using these review words naturally in an English diary reflection (${targetList}).\n- Ask a warm, relatable personal life question (NOT a vocabulary quiz) whose natural answers invite using 1–2 of these target words.\n- Naturally weave 1–2 of the target words across the sample answer cards where they fit organically (never forced or awkward).`
+          : `\nSTUDY VOCABULARY CONTINUATION: Continue the personal reflection naturally based on what the user just wrote, gently encouraging organic use of the remaining target words when appropriate.`;
+    } else {
+      const diffLine =
+        sc.difficultWords && sc.difficultWords.length > 0
+          ? `\nKey vocabulary from this reading: ${sc.difficultWords.slice(0, 8).join(", ")}`
+          : "";
+      const weakLine =
+        sc.targetWeakWords && sc.targetWeakWords.length > 0
+          ? `\nUser's personal weak words to weave in naturally if fitting (1–2 max, never forced): ${sc.targetWeakWords.slice(0, 3).join(", ")}`
+          : "";
+      studyBlock = `\n<studied_reading source="${sc.sourceLabel}">\nTitle: ${sc.title}\nExcerpt: ${sc.excerpt}${diffLine}${weakLine}\n</studied_reading>\n`;
+      studyGuidance =
+        roundNum === 1
+          ? `\nSTUDIED READING REFLECTION MODE: The user just studied and answered questions on the <studied_reading> above and wants to turn its theme into a personal English diary entry.\n- Do NOT quiz reading comprehension facts. Treat the reading as a conversation spark.\n- Make the closed Yes/No question connect the reading's core insight to the user's own daily life, habits, or personal experience.\n- Make the open Wh- question invite a deeper personal opinion, reflection, or perspective on the theme.\n- If personal weak words are listed above, naturally weave 1–2 of them into a couple of the sample answer cards only where they sound completely natural.`
+          : `\nSTUDIED READING FOLLOW-UP: Continue this multi-turn reflection building on BOTH the user's latest diary writing and the ideas in <studied_reading>, taking their personal reflection one layer deeper without repeating earlier questions.`;
+    }
+  }
+
   return `<diary_context>
 ${headingLine}${input.surroundingContext}
 [Recent / Focus sentence or title]: "${input.currentSentence}"
 </diary_context>
-${historyBlock}
-Based on this diary context and the author's focus, generate thoughtful questions that genuinely connect with their specific experiences, emotions, or reflections:${modeGuidance}
+${studyBlock}${historyBlock}
+Based on this diary context and the author's focus, generate thoughtful questions that genuinely connect with their specific experiences, emotions, or reflections:${modeGuidance}${studyGuidance}
 If the user only has a section title and has not written any body content yet, focus specifically on inspiring their first reflections, reasons, or stories for this section title.
 1. One closed Yes/No question with 2 YES answers (yes1, yes2 — each MUST start with "Yes, " followed by a complete standalone first-person sentence) and 2 NO answers (no1, no2 — each MUST start with "No, " or "Not really, " followed by a complete standalone first-person sentence). Provide concise Traditional Chinese translation for the question ("closedChinese").
 2. One open-ended Wh- question with 4 distinctly styled answers (openStyle1, openStyle2, openStyle3, openStyle4). Provide concise Traditional Chinese translation for the question ("openChinese").

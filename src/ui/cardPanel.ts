@@ -15,6 +15,8 @@ export interface CardPanelCallbacks {
   onInquiryRequest?: () => void;
   onInquiryClear?: () => void;
   onInsertInquiryQuote?: (questionText: string) => void;
+  onStudyTopicRequest?: () => void;
+  hasStudyFeedConfigured?: () => boolean;
   onClose?: () => void;
   onDirectPaste?: () => void;
   onUnlock?: () => void;
@@ -938,6 +940,18 @@ export class CardPanel {
     if (this.copilotMode !== "compact") {
       const empty = this.contentAreaEl.createDiv({ cls: "diary-copilot-empty-state" });
       empty.createSpan({ text: message || "✍️ 在上方筆記開始書寫英語，Copilot 將即時提供地道建議與跟寫練習..." });
+      if (this.callbacks.hasStudyFeedConfigured?.()) {
+        const studyLink = empty.createEl("button", {
+          cls: "diary-copilot-pinned-toggle-btn",
+          text: "📚 從今日精讀主題開始",
+        });
+        studyLink.style.marginLeft = "8px";
+        studyLink.addEventListener("click", (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          this.callbacks.onStudyTopicRequest?.();
+        });
+      }
     }
     this.applyPanelHeight();
   }
@@ -1379,6 +1393,19 @@ export class CardPanel {
       this.resetToAutoFit();
       this.renderBrowseMode();
     });
+
+    if (this.callbacks.hasStudyFeedConfigured?.()) {
+      const studySwitchBtn = actionGroup.createEl("button", {
+        cls: "diary-copilot-pinned-toggle-btn",
+        text: "📚 主題",
+        attr: { title: "挑選今日已精讀文章或待學習單字作為日記主題" },
+      });
+      studySwitchBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        this.callbacks.onStudyTopicRequest?.();
+      });
+    }
 
     const dismissBtn = actionGroup.createEl("button", {
       cls: "diary-copilot-pinned-dismiss-btn",

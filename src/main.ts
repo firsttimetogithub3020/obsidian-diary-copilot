@@ -1,7 +1,7 @@
 import { Plugin, MarkdownView, TFile, Platform, Notice } from "obsidian";
 import { EditorView, ViewUpdate } from "@codemirror/view";
 import { DEFAULT_SETTINGS, DiaryCopilotSettingTab, DIARY_TONE_OPTIONS, GEPT_LEVEL_OPTIONS } from "./settings";
-import { PluginData, PluginSettings, SuggestionItem, DiaryTone, InquiryItem, EnglishLevel } from "./types";
+import { PluginData, PluginSettings, SuggestionItem, DiaryTone, InquiryItem, EnglishLevel, StoredSectionStudyContext } from "./types";
 import { GeminiProvider } from "./llm/gemini";
 import { SummaryManager } from "./engine/summary";
 import { SuggestionScheduler } from "./engine/scheduler";
@@ -19,6 +19,8 @@ import { FullTextShadowingModal } from "./ui/fullTextShadowingModal";
 import { ShadowingPrepModal } from "./ui/shadowingPrepModal";
 import { checkAndApplyPluginUpdate } from "./services/updater";
 import { globalSpeechRecognizer } from "./services/speech";
+import { normalizeStudyFeedUrl } from "./services/studyFeed";
+import { StudyTopicModal, StudyTopicPickResult } from "./ui/studyTopicModal";
 
 export default class DiaryCopilotPlugin extends Plugin {
   settings: PluginSettings;
@@ -509,6 +511,12 @@ export default class DiaryCopilotPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "open-study-topic-picker",
+      name: "從今日精讀主題開始寫日記",
+      callback: () => this.openStudyTopicPicker(),
+    });
+
+    this.addCommand({
       id: "tidy-up-today-diary",
       name: "整理今日日記",
       checkCallback: (checking: boolean) => {
@@ -678,9 +686,12 @@ export default class DiaryCopilotPlugin extends Plugin {
         adoptions: {},
         styleSummary: { summary: "", lastUpdated: "" },
         usage: {},
+        usedStudyTopicIds: {},
+        sectionStudyContexts: {},
       },
       rawData
     );
+    this.pruneStudyData();
     this.settings = Object.assign({}, DEFAULT_SETTINGS, this.data.settings);
     if (!this.data.settings?.debounceMs || this.settings.debounceMs >= 400) {
       this.settings.debounceMs = 180;
@@ -945,6 +956,10 @@ export default class DiaryCopilotPlugin extends Plugin {
           onInsertInquiryQuote: (questionText: string) => {
             this.insertInquiryQuoteIntoEditor(questionText);
           },
+          onStudyTopicRequest: () => {
+            this.openStudyTopicPicker();
+          },
+          hasStudyFeedConfigured: () => Boolean(normalizeStudyFeedUrl(this.settings.studyFeedUrl)),
           onClose: () => {
             this.commitShadowState();
             this.commitReplaceState();
@@ -1986,7 +2001,200 @@ export default class DiaryCopilotPlugin extends Plugin {
     new Notice("✦ 已開啟 Afterthought，可直接書寫多句或多段", 1800);
   }
 
-  async handleInquiryPrompt() {
+  private getLocalDateStr(): string {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  private pruneStudyData() {
+    const nowMs = Date.now();
+    const used = this.data.usedStudyTopicIds || {};
+    const nextUsed: Record<string, string> = {};
+    for (const [id, dateStr] of Object.entries(used)) {
+      const parsed = Date.parse(`${dateStr}T00:00:00`);
+      if (!Number.isFinite(parsed) || nowMs - parsed <= 30 * 24 * 60 * 60 * 1000) {
+        nextUsed[id] = dateStr;
+      }
+    }
+    this.data.usedStudyTopicIds = nextUsed;
+
+    const contexts = this.data.sectionStudyContexts || {};
+    const nextContexts: Record<string, StoredSectionStudyContext> = {};
+    for (const [k, ctx] of Object.entries(contexts)) {
+      if (!ctx?.savedDate) continue;
+      const parsed = Date.parse(`${ctx.savedDate}T00:00:00`);
+      if (!Number.isFinite(parsed) || nowMs - parsed <= 7 * 24 * 60 * 60 * 1000) {
+        nextContexts[k] = ctx;
+      }
+    }
+    this.data.sectionStudyContexts = nextContexts;
+  }
+
+  private getSectionStudyContext(filePath: string, sectionHeading: string): StoredSectionStudyContext | null {
+    const key = `${filePath}::${sectionHeading.trim()}`;
+    return this.data.sectionStudyContexts?.[key] || null;
+  }
+
+  private async saveSectionStudyContext(
+    filePath: string,
+    sectionHeading: string,
+    ctx: StoredSectionStudyContext
+  ) {
+    if (!this.data.sectionStudyContexts) this.data.sectionStudyContexts = {};
+    if (!this.data.usedStudyTopicIds) this.data.usedStudyTopicIds = {};
+    const key = `${filePath}::${sectionHeading.trim()}`;
+    this.data.sectionStudyContexts[key] = ctx;
+    if (ctx.topicId) {
+      this.data.usedStudyTopicIds[ctx.topicId] = this.getLocalDateStr();
+    }
+    this.pruneStudyData();
+    await this.saveData(this.data);
+  }
+
+  private showStarterInquiry(filePath: string, sectionKey: string) {
+    const starterQuestions: InquiryItem[] = [
+      {
+        closedQuestion: "Did you encounter any memorable moment or unexpected challenge today?",
+        closedChinese: "今天是否有遇到什麼難忘的時刻，或意想不到的挑戰？",
+        openQuestion: "What was the most meaningful or memorable thing that happened to you today?",
+        openChinese: "今天發生了什麼最有意義、或是最讓你印象深刻的事？",
+        yes1: "Yes, something really special happened today that made my whole day.",
+        yes2: "Actually, yes — I had an unexpected conversation that changed my perspective.",
+        no1: "Not really, today was pretty calm and followed my usual routine.",
+        no2: "No, it was just a quiet, low-key day without much drama.",
+        openStyle1: "The most memorable thing was definitely catching up with an old friend.",
+        openStyle2: "What struck me today was how much progress I've made on my personal goals.",
+        openStyle3: "I found myself reflecting deeply on my priorities and what truly matters.",
+        openStyle4: "Just taking a quiet walk this evening completely cleared my head.",
+        round: 1,
+      },
+      {
+        closedQuestion: "Did someone or something surprise you in a pleasant way today?",
+        closedChinese: "今天是否有人或事物帶給你意想不到的驚喜？",
+        openQuestion: "Who did you spend the most time with today, and what did you talk about?",
+        openChinese: "今天你花最多時間和誰在一起，你們聊了些什麼？",
+        yes1: "Yes, I got a pleasant surprise from a friend that really brightened my mood.",
+        yes2: "Surprisingly, yes — things turned out much better than I had anticipated.",
+        no1: "No, everything was quite predictable and straightforward today.",
+        no2: "Not really, it was just another regular working day for me.",
+        openStyle1: "I spent most of my time discussing work projects with my colleagues.",
+        openStyle2: "I had a heartwarming dinner conversation with my family about our plans.",
+        openStyle3: "I spent quality time alone, reflecting and organizing my thoughts.",
+        openStyle4: "I had a great chat with a mentor that gave me fresh inspiration.",
+        round: 1,
+      },
+    ];
+    const randomStarter = starterQuestions[Math.floor(Math.random() * starterQuestions.length)];
+    this.isInquiryMode = true;
+    this.resetPolishToggleState();
+    this.currentInquiryItem = randomStarter;
+    this.inquirySession = {
+      filePath,
+      sectionHeading: sectionKey,
+      round: 1,
+      lastSectionSnapshot: "",
+      lastQuestion: randomStarter.openQuestion,
+      isChineseDominant: false,
+      turns: [],
+    };
+    this.cardPanel?.setPinnedInquiry(randomStarter);
+    new Notice("💭 已為您開啟今日日記問答引導！請在筆記中回答", 2500);
+  }
+
+  openStudyTopicPicker() {
+    const activeMarkdownView = this.getActiveMarkdownView();
+    if (!activeMarkdownView || !activeMarkdownView.file) {
+      new Notice("請先在筆記編輯器內操作");
+      return;
+    }
+    const feedUrl = normalizeStudyFeedUrl(this.settings.studyFeedUrl);
+    if (!feedUrl) {
+      new Notice("請先到 Diary Copilot 設定頁貼上「學習網頁連線網址」", 3500);
+      return;
+    }
+
+    const filePath = activeMarkdownView.file.path;
+    const modal = new StudyTopicModal(this.app, {
+      feedUrl,
+      usedTopicIds: this.data.usedStudyTopicIds || {},
+      onPick: (result) => {
+        this.applyStudyTopicPick(result, filePath);
+      },
+    });
+    modal.open();
+  }
+
+  private async applyStudyTopicPick(result: StudyTopicPickResult, expectedFilePath: string) {
+    const activeMarkdownView = this.getActiveMarkdownView();
+    if (!activeMarkdownView || !activeMarkdownView.file) return;
+    const filePath = activeMarkdownView.file.path;
+    if (filePath !== expectedFilePath) return;
+
+    if (result.kind === "free") {
+      const editor = activeMarkdownView.editor;
+      const docText = editor.getValue();
+      const cursor = editor.posToOffset(editor.getCursor());
+      const inqContext = extractInquiryContext(docText, cursor);
+      const sectionKey = (inqContext.sectionHeading || "__root__").trim();
+      this.showStarterInquiry(filePath, sectionKey);
+      return;
+    }
+
+    const todayStr = this.getLocalDateStr();
+    const includeWeak = this.settings.includeWeakWordsInInquiry !== false;
+
+    let headingTitle = "";
+    let storedCtx: StoredSectionStudyContext;
+
+    if (result.kind === "vocab") {
+      const pickedWords = result.vocabWords.slice(0, 5).map((w) => w.word);
+      headingTitle = pickedWords.length > 0 ? `Vocabulary Reflection: ${pickedWords.slice(0, 3).join(", ")}` : "Vocabulary Reflection";
+      storedCtx = {
+        topicId: `vocab:${result.todayDate || todayStr}:${pickedWords.join(",")}`,
+        source: "vocab",
+        sourceLabel: "待學習單字",
+        title: headingTitle,
+        excerpt: "",
+        difficultWords: [],
+        targetWeakWords: pickedWords,
+        savedDate: todayStr,
+      };
+    } else {
+      const { item, vocabWords } = result;
+      headingTitle = item.title.replace(/[\r\n]+/g, " ").trim();
+      const weakWords = includeWeak ? vocabWords.slice(0, 3).map((w) => w.word) : [];
+      storedCtx = {
+        topicId: item.id,
+        source: item.source,
+        sourceLabel: item.sourceLabel,
+        title: headingTitle,
+        excerpt: item.excerpt || "",
+        difficultWords: item.difficultWords || [],
+        targetWeakWords: weakWords,
+        savedDate: todayStr,
+      };
+    }
+
+    // Insert clean `## <Topic>` heading at end of document (or current empty line)
+    const editor = activeMarkdownView.editor;
+    const currentDoc = editor.getValue();
+    const trimmedDoc = currentDoc.trimEnd();
+    const insertion = trimmedDoc.length > 0 ? `\n\n## ${headingTitle}\n\n` : `## ${headingTitle}\n\n`;
+    const lastLine = editor.lastLine();
+    const lastLineText = editor.getLine(lastLine);
+    const insertPos = { line: lastLine, ch: lastLineText.length };
+    editor.replaceRange(insertion, insertPos, insertPos);
+    const newLastLine = editor.lastLine();
+    editor.setCursor({ line: newLastLine, ch: editor.getLine(newLastLine).length });
+
+    await this.saveSectionStudyContext(filePath, headingTitle, storedCtx);
+    await this.handleInquiryPrompt({ forcedStudyContext: storedCtx, skipEmptyTopicPicker: true });
+  }
+
+  async handleInquiryPrompt(options?: { forcedStudyContext?: StoredSectionStudyContext; skipEmptyTopicPicker?: boolean }) {
     this.commitShadowState();
     this.commitReplaceState();
     const activeMarkdownView = this.getActiveMarkdownView();
@@ -2014,62 +2222,21 @@ export default class DiaryCopilotPlugin extends Plugin {
     // Scheme C + B: Extract section heading and focus sentence with bulletproof fallback
     const inqContext = extractInquiryContext(docText, cursor);
     const sectionKey = (inqContext.sectionHeading || "__root__").trim();
+    const studyContext = options?.forcedStudyContext || this.getSectionStudyContext(filePath, sectionKey);
 
-    if (!inqContext.focusSentence && !inqContext.surroundingContext) {
-      // 空白筆記：直接提供啟發性的今日訪談引導問句，讓使用者能看著題目開口說寫第一句話！
-      const starterQuestions: InquiryItem[] = [
-        {
-          closedQuestion: "Did you encounter any memorable moment or unexpected challenge today?",
-          closedChinese: "今天是否有遇到什麼難忘的時刻，或意想不到的挑戰？",
-          openQuestion: "What was the most meaningful or memorable thing that happened to you today?",
-          openChinese: "今天發生了什麼最有意義、或是最讓你印象深刻的事？",
-          yes1: "Yes, something really special happened today that made my whole day.",
-          yes2: "Actually, yes — I had an unexpected conversation that changed my perspective.",
-          no1: "Not really, today was pretty calm and followed my usual routine.",
-          no2: "No, it was just a quiet, low-key day without much drama.",
-          openStyle1: "The most memorable thing was definitely catching up with an old friend.",
-          openStyle2: "What struck me today was how much progress I've made on my personal goals.",
-          openStyle3: "I found myself reflecting deeply on my priorities and what truly matters.",
-          openStyle4: "Just taking a quiet walk this evening completely cleared my head.",
-          round: 1,
-        },
-        {
-          closedQuestion: "Did someone or something surprise you in a pleasant way today?",
-          closedChinese: "今天是否有人或事物帶給你意想不到的驚喜？",
-          openQuestion: "Who did you spend the most time with today, and what did you talk about?",
-          openChinese: "今天你花最多時間和誰在一起，你們聊了些什麼？",
-          yes1: "Yes, I got a pleasant surprise from a friend that really brightened my mood.",
-          yes2: "Surprisingly, yes — things turned out much better than I had anticipated.",
-          no1: "No, everything was quite predictable and straightforward today.",
-          no2: "Not really, it was just another regular working day for me.",
-          openStyle1: "I spent most of my time discussing work projects with my colleagues.",
-          openStyle2: "I had a heartwarming dinner conversation with my family about our plans.",
-          openStyle3: "I spent quality time alone, reflecting and organizing my thoughts.",
-          openStyle4: "I had a great chat with a mentor that gave me fresh inspiration.",
-          round: 1,
-        },
-      ];
-      const randomStarter = starterQuestions[Math.floor(Math.random() * starterQuestions.length)];
-      this.isInquiryMode = true;
-      this.resetPolishToggleState();
-      this.currentInquiryItem = randomStarter;
-      this.inquirySession = {
-        filePath,
-        sectionHeading: sectionKey,
-        round: 1,
-        lastSectionSnapshot: "",
-        lastQuestion: randomStarter.openQuestion,
-        isChineseDominant: false,
-        turns: [],
-      };
-      this.cardPanel?.setPinnedInquiry(randomStarter);
-      new Notice("💭 已為您開啟今日日記問答引導！請在筆記中回答", 2500);
+    if (!inqContext.focusSentence && !inqContext.surroundingContext && !studyContext) {
+      // 若已設定學習網頁連線網址，在空白處按「提問」直接彈出今日已精讀主題／待學習單字／自由寫作選單
+      if (!options?.skipEmptyTopicPicker && normalizeStudyFeedUrl(this.settings.studyFeedUrl)) {
+        this.openStudyTopicPicker();
+        return;
+      }
+      this.showStarterInquiry(filePath, sectionKey);
       return;
     }
 
     // Section-bound multi-turn dialogue state:
     // Same file + same # heading -> advance to next round (R2, R3...); different # heading or new session -> reset to R1!
-    const currentSnapshot = inqContext.surroundingContext || inqContext.focusSentence || "";
+    const currentSnapshot = inqContext.surroundingContext || inqContext.focusSentence || studyContext?.title || "";
     const isContinuingSameSection =
       !!this.inquirySession &&
       this.inquirySession.filePath === filePath &&
@@ -2103,30 +2270,33 @@ export default class DiaryCopilotPlugin extends Plugin {
       previousTurns = [];
     }
 
-    const isChineseDominant = this.isChineseDominantContext(currentSnapshot);
+    const isChineseDominant = !studyContext && this.isChineseDominantContext(currentSnapshot);
 
     this.isInquiryMode = true;
     this.resetPolishToggleState();
     this.cardPanel?.setLoading(
       nextRound > 1
         ? `💬 正在根據您的回應構思第 ${nextRound} 輪追問...`
-        : isChineseDominant
-          ? "💬 正在閱讀您的中文反思並構思英文對談追問..."
-          : "❓ 正在根據日記內容構思是非與開放式引導問句..."
+        : studyContext
+          ? `📚 正在依據「${studyContext.sourceLabel}」主題構思日記提問...`
+          : isChineseDominant
+            ? "💬 正在閱讀您的中文反思並構思英文對談追問..."
+            : "❓ 正在根據日記內容構思是非與開放式引導問句..."
     );
     this.clearGhostText();
 
     try {
       const systemPrompt = buildInquirySystemPrompt(this.settings.englishLevel, this.settings.diaryTone);
       const userPrompt = buildInquiryUserPrompt({
-        surroundingContext: inqContext.surroundingContext,
-        currentSentence: inqContext.focusSentence,
-        sectionHeading: inqContext.sectionHeading,
+        surroundingContext: inqContext.surroundingContext || (studyContext ? `## ${studyContext.title}` : ""),
+        currentSentence: inqContext.focusSentence || studyContext?.title || "",
+        sectionHeading: inqContext.sectionHeading || studyContext?.title,
         englishLevel: this.settings.englishLevel,
         tone: this.settings.diaryTone,
         round: nextRound,
         previousTurns,
         isChineseDominant,
+        studyContext,
       });
 
       const responseText = await this.llm.complete({
