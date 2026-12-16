@@ -63,22 +63,35 @@ interface CardDescriptor {
 }
 
 const LEADING_YES_NO_RE =
-  /^(?:(?:actually|honestly|surprisingly|definitely|sadly|unfortunately|frankly|to be honest|in a way),?\s+)?(?:(?:yes|yeah|yep)(?:,?\s+(?:definitely|absolutely|certainly|totally|of course|indeed|actually))?|(?:no|nope)(?:,?\s+(?:not really|not at all|not quite|not exactly))?|not really|not quite|not exactly|not entirely)\s*(?:[,.;!—–-]+)\s*/i;
+  /^(?:(?:actually|honestly|surprisingly|definitely|sadly|unfortunately|frankly|personally|to be honest|in a way),?\s+)?(?:(?:yes|yeah|yep)(?:,?\s+(?:definitely|absolutely|certainly|totally|of course|indeed|actually|honestly|frankly|to be honest))?|(?:no|nope)(?:,?\s+(?:not really|not at all|not quite|not exactly|actually|honestly|frankly|to be honest))?|not really|not quite|not exactly|not entirely)(?:\s*[,.;:!—–-]+\s*)+/i;
+
+/**
+ * Ensures the first Latin letter of a standalone sentence is capitalized
+ * (skipping optional opening quotes/brackets).
+ */
+export function capitalizeSentenceStart(text: string): string {
+  const trimmed = (text || "").trim();
+  if (!trimmed) return "";
+  return trimmed.replace(/^([^A-Za-z0-9]*)([a-z])/, (_m, lead: string, ch: string) => `${lead}${ch.toUpperCase()}`);
+}
 
 /**
  * Strips leading conversational Yes/No cues (e.g. "Yes, ", "No, ", "Not really, ")
  * from a closed-question answer card so shadowing (跟讀/跟寫) and diary insertion
- * produce a clean, self-contained standalone sentence.
+ * produce a clean, self-contained standalone sentence with an uppercase first letter.
  */
 export function stripLeadingYesNo(text: string): string {
   const trimmed = (text || "").trim();
   if (!trimmed) return "";
-  const stripped = trimmed.replace(LEADING_YES_NO_RE, "").trim();
+  const stripped = trimmed
+    .replace(LEADING_YES_NO_RE, "")
+    .replace(/^[—–\-:,;\s]+/, "")
+    .trim();
   // Safety guard: keep original if stripping would leave a broken/tiny stub
   if (!stripped || stripped === trimmed || stripped.length < 10) {
-    return trimmed;
+    return capitalizeSentenceStart(trimmed);
   }
-  return stripped.replace(/^(["'“‘]?)([a-z])/, (_m, q: string, ch: string) => `${q}${ch.toUpperCase()}`);
+  return capitalizeSentenceStart(stripped);
 }
 
 export function forceDismissSoftKeyboard() {
@@ -1722,7 +1735,7 @@ export class CardPanel {
           else el.removeClass("is-selected");
         });
         this.renderHeaderActionsBrowse();
-        this.callbacks.onCardSelect?.(card.text, card.kind, effectiveSourceRange);
+        this.callbacks.onCardSelect?.(cardAdoptText, card.kind, effectiveSourceRange);
       });
     });
   }
@@ -1852,7 +1865,7 @@ export class CardPanel {
     heroCard.addEventListener("click", (e) => {
       const sel = window.getSelection()?.toString().trim();
       if (sel && sel.length > 0) return;
-      this.callbacks.onCardSelect?.(activeText, activeKind, effectiveSourceRange);
+      this.callbacks.onCardSelect?.(activeAdoptText, activeKind, effectiveSourceRange);
     });
 
     // 2. Capsule Tabs Row below Hero Card (keeps exact 2x2 grid untouched; tapping any card exits proofread view!)

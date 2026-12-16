@@ -6,7 +6,7 @@ import { GeminiProvider } from "./llm/gemini";
 import { SummaryManager } from "./engine/summary";
 import { SuggestionScheduler } from "./engine/scheduler";
 import { extractContextFromDoc, extractSentenceToPolish, extractParagraphToPolish, extractInquiryContext } from "./engine/context";
-import { CardPanel, forceDismissSoftKeyboard } from "./ui/cardPanel";
+import { CardPanel, forceDismissSoftKeyboard, capitalizeSentenceStart } from "./ui/cardPanel";
 import { ghostTextField, setGhostTextEffect, draftMarkField, setDraftMarkEffect } from "./ui/ghostText";
 import { afterthoughtDecoPlugin, computeEnglishWordDiff } from "./ui/afterthoughtDeco";
 import { createDiaryKeymap } from "./ui/keymap";
@@ -2127,6 +2127,56 @@ export default class DiaryCopilotPlugin extends Plugin {
     modal.open();
   }
 
+  private compactStudyHeading(rawTitle: string): string {
+    let clean = String(rawTitle || "")
+      .replace(/[\r\n]+/g, " ")
+      .replace(/^\[[^\]]+\]\s*/, "")
+      .replace(/^(?:Episode|Ep\.?)\s*\d+\s*[:：\-—]\s*/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!clean) return "Daily Reflection";
+
+    // Prefer main title before subtitle separators when main part is meaningful
+    const sepMatch = clean.match(/^(.+?)(?:\s*[：｜|]\s*|\s*:\s+|\s+[—–-]\s+)(.+)$/);
+    if (sepMatch) {
+      const mainPart = sepMatch[1].trim();
+      const hasCjkMain = /[\u4e00-\u9fff]/.test(mainPart);
+      if ((hasCjkMain && mainPart.length >= 6) || (!hasCjkMain && mainPart.length >= 12)) {
+        clean = mainPart;
+      }
+    }
+
+    // Strip trailing parenthetical notes when main part stays meaningful
+    const withoutParen = clean.replace(/\s*[（(][^）)]*[）)]\s*$/, "").trim();
+    if (withoutParen.length >= 6) {
+      clean = withoutParen;
+    }
+
+    // Compact length cleanly by language
+    const hasCjk = /[\u4e00-\u9fff]/.test(clean);
+    if (hasCjk) {
+      if (clean.length <= 16) return clean;
+      const clauseCut = clean.slice(0, 17).search(/[，、；,]/);
+      if (clauseCut >= 8) return clean.slice(0, clauseCut).trim();
+      return clean.slice(0, 16).trim();
+    }
+
+    const trailingStopWords = new Set([
+      "a", "an", "the", "of", "in", "on", "to", "for", "with", "and", "or", "by", "at", "from", "as", "about", "into",
+    ]);
+    const words = clean.split(/\s+/).filter(Boolean);
+    const picked: string[] = [];
+    for (const w of words) {
+      const candidate = [...picked, w].join(" ");
+      if (picked.length >= 5 || (picked.length >= 3 && candidate.length > 36)) break;
+      picked.push(w);
+    }
+    while (picked.length > 2 && trailingStopWords.has(picked[picked.length - 1].toLowerCase().replace(/[^a-z]/g, ""))) {
+      picked.pop();
+    }
+    return picked.join(" ").replace(/[,:;—–-]+$/, "").trim() || clean.slice(0, 36).trim();
+  }
+
   private async applyStudyTopicPick(result: StudyTopicPickResult, expectedFilePath: string) {
     const activeMarkdownView = this.getActiveMarkdownView();
     if (!activeMarkdownView || !activeMarkdownView.file) return;
@@ -2151,7 +2201,7 @@ export default class DiaryCopilotPlugin extends Plugin {
 
     if (result.kind === "vocab") {
       const pickedWords = result.vocabWords.slice(0, 5).map((w) => w.word);
-      headingTitle = pickedWords.length > 0 ? `Vocabulary Reflection: ${pickedWords.slice(0, 3).join(", ")}` : "Vocabulary Reflection";
+      headingTitle = pickedWords.length > 0 ? `Vocab: ${pickedWords.slice(0, 2).join(", ")}` : "Vocab Reflection";
       storedCtx = {
         topicId: `vocab:${result.todayDate || todayStr}:${pickedWords.join(",")}`,
         source: "vocab",
@@ -2164,13 +2214,14 @@ export default class DiaryCopilotPlugin extends Plugin {
       };
     } else {
       const { item, vocabWords } = result;
-      headingTitle = item.title.replace(/[\r\n]+/g, " ").trim();
+      const fullTitle = item.title.replace(/[\r\n]+/g, " ").trim();
+      headingTitle = this.compactStudyHeading(fullTitle);
       const weakWords = includeWeak ? vocabWords.slice(0, 3).map((w) => w.word) : [];
       storedCtx = {
         topicId: item.id,
         source: item.source,
         sourceLabel: item.sourceLabel,
-        title: headingTitle,
+        title: fullTitle,
         excerpt: item.excerpt || "",
         difficultWords: item.difficultWords || [],
         targetWeakWords: weakWords,
@@ -2554,6 +2605,9 @@ export default class DiaryCopilotPlugin extends Plugin {
 
     let cleanText = text.trim();
     if (!cleanText) return;
+    if (this.cardPanel?.hasPinnedInquiry()) {
+      cleanText = capitalizeSentenceStart(cleanText);
+    }
 
     // Safety guard: never allow an orphaned shadow backup to wipe already-committed text (e.g., Afterthought R1)
     if (this.activeShadowBackup && !this.scheduler.isShadowMode()) {
