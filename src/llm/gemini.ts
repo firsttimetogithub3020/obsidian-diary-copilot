@@ -2,11 +2,10 @@ import { requestUrl } from "obsidian";
 import { LLMProvider, LLMRequest } from "./provider";
 
 export const FALLBACK_MODELS = [
-  "gemini-flash-lite-latest",
-  "gemini-3.5-flash-lite",
   "gemini-flash-latest",
-  "gemini-3.8-flash",
-  "gemini-2.0-flash",
+  "gemini-2.5-flash",
+  "gemini-flash-lite-latest",
+  "gemini-2.5-pro",
 ];
 
 export class GeminiProvider implements LLMProvider {
@@ -36,14 +35,22 @@ export class GeminiProvider implements LLMProvider {
     if (this.discoveredModels.length > 0) return this.discoveredModels;
 
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(this.apiKey)}`;
-      const resp = await requestUrl({ url, method: "GET" });
+      const url = `https://generativelanguage.googleapis.com/v1beta/models`;
+      const resp = await requestUrl({
+        url,
+        method: "GET",
+        headers: { "x-goog-api-key": this.apiKey.trim() },
+      });
       if (resp.status === 200 && resp.json?.models) {
         const found: string[] = [];
         for (const m of resp.json.models) {
           const name = (m.name || "").replace(/^models\//, "");
           const methods = m.supportedGenerationMethods || [];
-          if (methods.includes("generateContent") && (name.includes("flash") || name.includes("gemini"))) {
+          const isTextGemini =
+            methods.includes("generateContent") &&
+            (name.includes("flash") || name.includes("gemini")) &&
+            !/embedding|imagen|veo|tts|audio|robotics|aqa/i.test(name);
+          if (isTextGemini) {
             found.push(name);
           }
         }
@@ -95,11 +102,14 @@ export class GeminiProvider implements LLMProvider {
 
   private async pingModel(model: string): Promise<boolean> {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const resp = await requestUrl({
         url,
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": this.apiKey.trim(),
+        },
         body: JSON.stringify({
           contents: [{ parts: [{ text: "ping" }] }],
           generationConfig: { maxOutputTokens: 5 },
@@ -197,13 +207,14 @@ export class GeminiProvider implements LLMProvider {
     req: LLMRequest,
     onChunk: (accumulatedText: string) => void
   ): Promise<string> {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
     const payload = this.buildPayload(req);
 
     const response = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        "x-goog-api-key": this.apiKey.trim(),
       },
       body: JSON.stringify(payload),
       signal: req.signal,
@@ -351,7 +362,7 @@ export class GeminiProvider implements LLMProvider {
     model: string,
     req: LLMRequest
   ): Promise<string> {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const payload = this.buildPayload(req);
 
     const resp = await requestUrl({
@@ -359,6 +370,7 @@ export class GeminiProvider implements LLMProvider {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        "x-goog-api-key": this.apiKey.trim(),
       },
       body: JSON.stringify(payload),
     });
