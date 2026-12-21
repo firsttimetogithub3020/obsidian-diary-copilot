@@ -2,9 +2,9 @@ import { requestUrl } from "obsidian";
 import { LLMProvider, LLMRequest } from "./provider";
 
 export const FALLBACK_MODELS = [
+  "gemini-flash-lite-latest",
   "gemini-flash-latest",
   "gemini-2.5-flash",
-  "gemini-flash-lite-latest",
   "gemini-2.5-pro",
 ];
 
@@ -122,9 +122,11 @@ export class GeminiProvider implements LLMProvider {
   }
 
   private buildPayload(req: LLMRequest) {
+    const requestedMax = req.maxOutputTokens ?? 200;
     const generationConfig: Record<string, any> = {
       temperature: req.temperature ?? 0.7,
-      maxOutputTokens: req.maxOutputTokens ?? 200,
+      // Reserve ample headroom so Gemini 2.5 thinking tokens never truncate JSON output
+      maxOutputTokens: Math.max(requestedMax, 1600),
       responseMimeType: "application/json",
     };
 

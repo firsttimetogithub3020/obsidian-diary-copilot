@@ -2354,7 +2354,7 @@ export default class DiaryCopilotPlugin extends Plugin {
         systemPrompt,
         userPrompt,
         temperature: 0.7,
-        maxOutputTokens: 700,
+        maxOutputTokens: 2048,
       });
 
       const parsed = parseInquiryResponse(responseText);
