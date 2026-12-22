@@ -121,14 +121,21 @@ export class GeminiProvider implements LLMProvider {
     }
   }
 
-  private buildPayload(req: LLMRequest) {
+  private buildPayload(req: LLMRequest, model?: string) {
     const requestedMax = req.maxOutputTokens ?? 200;
+    const isRealtimeTask = requestedMax <= 2500;
     const generationConfig: Record<string, any> = {
       temperature: req.temperature ?? 0.7,
-      // Reserve ample headroom so Gemini 2.5 thinking tokens never truncate JSON output
+      // Reserve ample headroom so JSON output is never truncated
       maxOutputTokens: Math.max(requestedMax, 1600),
       responseMimeType: "application/json",
     };
+
+    // Disable background thinking on fast real-time tasks (suggestions, polish, inquiry)
+    // for sub-second speed, while keeping full thinking for long-form Tidy Up (8192 tokens).
+    if (isRealtimeTask && model && /2\.5|flash-latest|flash-lite-latest/i.test(model) && !/2\.0/i.test(model)) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
 
     return {
       contents: [
@@ -210,7 +217,7 @@ export class GeminiProvider implements LLMProvider {
     onChunk: (accumulatedText: string) => void
   ): Promise<string> {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-    const payload = this.buildPayload(req);
+    const payload = this.buildPayload(req, model);
 
     const response = await fetch(url, {
       method: "POST",
@@ -365,7 +372,7 @@ export class GeminiProvider implements LLMProvider {
     req: LLMRequest
   ): Promise<string> {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    const payload = this.buildPayload(req);
+    const payload = this.buildPayload(req, model);
 
     const resp = await requestUrl({
       url,
