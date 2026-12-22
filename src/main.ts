@@ -2276,11 +2276,8 @@ export default class DiaryCopilotPlugin extends Plugin {
     const studyContext = options?.forcedStudyContext || this.getSectionStudyContext(filePath, sectionKey);
 
     if (!inqContext.focusSentence && !inqContext.surroundingContext && !studyContext) {
-      // 若已設定學習網頁連線網址，在空白處按「提問」直接彈出今日已精讀主題／待學習單字／自由寫作選單
-      if (!options?.skipEmptyTopicPicker && normalizeStudyFeedUrl(this.settings.studyFeedUrl)) {
-        this.openStudyTopicPicker();
-        return;
-      }
+      // 按「提問／追問」一律直接進入自由日記提問，不自動連到 GEPT；
+      // 需要用 GEPT / Daily Edition 出題時，由使用者主動點擊「📚 主題」按鈕觸發。
       this.showStarterInquiry(filePath, sectionKey);
       return;
     }

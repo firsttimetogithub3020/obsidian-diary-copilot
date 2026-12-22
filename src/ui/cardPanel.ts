@@ -2022,6 +2022,24 @@ export class CardPanel {
         });
       }
 
+      // 2b. 📚 主題 (Explicit GEPT / Daily Edition study topic picker — only runs when tapped!)
+      if (this.callbacks.hasStudyFeedConfigured?.()) {
+        const studyTopicBtn = this.headerSysEl.createEl("button", {
+          cls: "diary-copilot-action-btn diary-copilot-study-btn",
+          text: isNarrow ? "📚 主題" : "📚 主題",
+          attr: {
+            "aria-label": "從學習網頁（GEPT / Podcast / Journal）挑選今日引導主題",
+            title: "從學習網頁（GEPT / Podcast / Journal）挑選今日引導主題",
+          },
+        });
+        studyTopicBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          this.dismissSoftKeyboard();
+          this.callbacks.onStudyTopicRequest?.();
+        });
+      }
+
       // 3. ✨ 潤飾 (F3) - Always visible in Row 1!
       const polishBtn = this.headerSysEl.createEl("button", {
         cls: "diary-copilot-action-btn diary-copilot-polish-btn",
