@@ -923,6 +923,101 @@ export class CardPanel {
     this.toggleFoldCards();
   }
 
+  public showInquiryModeChooser() {
+    if (!this.panelEl || !this.contentAreaEl) return;
+    this.isCollapsed = false;
+    this.isCardsExpanded = true;
+    this.panelEl.removeClass("is-hidden");
+    this.panelEl.removeClass("is-cards-closed");
+    this.panelEl.removeClass("is-compact-idle");
+    this.panelEl.removeClass("is-loading");
+    this.contentAreaEl.empty();
+
+    if (this.brandTextEl) {
+      this.brandTextEl.setText("❓ 選擇提問方式");
+    }
+    this.renderHeaderActionsBrowse();
+
+    const wrap = this.contentAreaEl.createDiv();
+    wrap.style.padding = "10px 12px 12px";
+    wrap.style.display = "flex";
+    wrap.style.flexDirection = "column";
+    wrap.style.gap = "10px";
+
+    const headerRow = wrap.createDiv();
+    headerRow.style.display = "flex";
+    headerRow.style.alignItems = "center";
+    headerRow.style.justifyContent = "space-between";
+    headerRow.style.gap = "8px";
+
+    const titleEl = headerRow.createEl("span", { text: "請選擇這次要怎麼開始提問引導：" });
+    titleEl.style.fontSize = "13px";
+    titleEl.style.fontWeight = "600";
+    titleEl.style.color = "var(--text-normal)";
+
+    const closeBtn = headerRow.createEl("button", { text: "✕" });
+    closeBtn.setAttribute("aria-label", "取消選擇");
+    closeBtn.style.padding = "2px 8px";
+    closeBtn.style.fontSize = "12px";
+    closeBtn.style.cursor = "pointer";
+    closeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      this.renderIdleState();
+    });
+
+    const grid = wrap.createDiv();
+    grid.style.display = "grid";
+    grid.style.gridTemplateColumns = "repeat(auto-fit, minmax(150px, 1fr))";
+    grid.style.gap = "10px";
+
+    const makeOptionCard = (iconTitle: string, desc: string, onClick: () => void) => {
+      const card = grid.createEl("button", { type: "button" });
+      card.style.display = "flex";
+      card.style.flexDirection = "column";
+      card.style.alignItems = "flex-start";
+      card.style.textAlign = "left";
+      card.style.gap = "6px";
+      card.style.padding = "12px 14px";
+      card.style.height = "auto";
+      card.style.whiteSpace = "normal";
+      card.style.borderRadius = "10px";
+      card.style.border = "1px solid var(--background-modifier-border)";
+      card.style.background = "var(--background-secondary)";
+      card.style.cursor = "pointer";
+
+      const head = card.createDiv({ text: iconTitle });
+      head.style.fontSize = "14px";
+      head.style.fontWeight = "700";
+      head.style.color = "var(--text-normal)";
+
+      const sub = card.createDiv({ text: desc });
+      sub.style.fontSize = "12px";
+      sub.style.lineHeight = "1.45";
+      sub.style.color = "var(--text-muted)";
+
+      card.addEventListener("click", (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        onClick();
+      });
+    };
+
+    makeOptionCard(
+      "✍️ 自然提問（自由日記）",
+      "依目前日記內容或空白起手，直接自由問答引導，不連線學習網頁。",
+      () => this.callbacks.onInquiryRequest?.()
+    );
+
+    makeOptionCard(
+      "📚 連線 GEPT / Daily Edition",
+      "從學習網頁載入最新精讀文章與單字，挑選一篇出題引導寫作。",
+      () => this.callbacks.onStudyTopicRequest?.()
+    );
+
+    this.applyPanelHeight();
+  }
+
   renderIdleState(message?: string) {
     if (!this.panelEl || !this.contentAreaEl) return;
     this.contentAreaEl.empty();
@@ -2009,8 +2104,8 @@ export class CardPanel {
           cls: "diary-copilot-action-btn diary-copilot-inquiry-btn",
           text: isNarrow ? "❓ 提問" : "❓ 提問 (F5)",
           attr: {
-            "aria-label": "根據日記內容產生是非或開放引導問句 (F5)",
-            title: "根據日記內容產生是非或開放引導問句 (F5)",
+            "aria-label": "選擇自然提問或連線 GEPT / Daily Edition 引導 (F5)",
+            title: "選擇自然提問或連線 GEPT / Daily Edition 引導 (F5)",
           },
         });
         inquiryBtn.addEventListener("click", (e) => {
@@ -2018,25 +2113,11 @@ export class CardPanel {
           e.preventDefault();
           this.dismissSoftKeyboard();
           this.openCards(true);
-          this.callbacks.onInquiryRequest?.();
-        });
-      }
-
-      // 2b. 📚 主題 (Explicit GEPT / Daily Edition study topic picker — only runs when tapped!)
-      if (this.callbacks.hasStudyFeedConfigured?.()) {
-        const studyTopicBtn = this.headerSysEl.createEl("button", {
-          cls: "diary-copilot-action-btn diary-copilot-study-btn",
-          text: isNarrow ? "📚 主題" : "📚 主題",
-          attr: {
-            "aria-label": "從學習網頁（GEPT / Podcast / Journal）挑選今日引導主題",
-            title: "從學習網頁（GEPT / Podcast / Journal）挑選今日引導主題",
-          },
-        });
-        studyTopicBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          e.preventDefault();
-          this.dismissSoftKeyboard();
-          this.callbacks.onStudyTopicRequest?.();
+          if (this.callbacks.hasStudyFeedConfigured?.()) {
+            this.showInquiryModeChooser();
+          } else {
+            this.callbacks.onInquiryRequest?.();
+          }
         });
       }
 
