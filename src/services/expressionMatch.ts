@@ -63,12 +63,24 @@ function tokenize(text: string): string[] {
   });
 }
 
-/** Which of `words` appear in `text`, allowing for tense, plurals and my/your/one's. */
+/** Match in order, allowing one extra word inside phrases of three or more ("keep my anxiety at bay"). */
+function containsPhrase(haystack: string[], phrase: string[]): boolean {
+  const maxExtra = phrase.length >= 3 ? 1 : 0;
+  const matchFrom = (h: number, p: number, extra: number): boolean => {
+    if (p === phrase.length) return true;
+    if (h >= haystack.length || haystack[h] === "|") return false;
+    if (haystack[h] === phrase[p] && matchFrom(h + 1, p + 1, extra)) return true;
+    return p > 0 && extra > 0 && matchFrom(h + 1, p, extra - 1);
+  };
+  return haystack.some((_, i) => matchFrom(i, 0, maxExtra));
+}
+
+/** Which of `words` appear in `text`, allowing for tense, plurals, my/your/one's and one extra word. */
 export function findWrittenWords(text: string, words: string[]): string[] {
-  const haystack = ` ${tokenize(text).join(" ")} `;
+  const haystack = tokenize(text);
   return words.filter((word) => {
     const tokens = tokenize(word);
-    return tokens.length > 0 && !tokens.includes("|") && haystack.includes(` ${tokens.join(" ")} `);
+    return tokens.length > 0 && !tokens.includes("|") && containsPhrase(haystack, tokens);
   });
 }
 
