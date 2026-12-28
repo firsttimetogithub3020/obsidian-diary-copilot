@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   showRibbonIcon: true,
   studyFeedUrl: "",
   includeWeakWordsInInquiry: true,
+  syncExpressions: true,
 };
 
 export const DIARY_TONE_OPTIONS: { id: DiaryTone; label: string; desc: string }[] = [
@@ -218,6 +219,18 @@ export class DiaryCopilotSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.includeWeakWordsInInquiry !== false)
           .onChange(async (val) => {
             this.plugin.settings.includeWeakWordsInInquiry = val;
+            await this.plugin.saveSettings();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("整理日記時同步表達到 Daily Edition")
+      .setDesc("送出今天的新表達，並計算你自己寫出了哪些待練的字。只送單字與片語，不送日記內文；滿 3 次且至少 1 次是你在日記寫出來的，就移出待複習清單。")
+      .addToggle((toggle) => {
+        toggle
+          .setValue(this.plugin.settings.syncExpressions !== false)
+          .onChange(async (val) => {
+            this.plugin.settings.syncExpressions = val;
             await this.plugin.saveSettings();
           });
       });

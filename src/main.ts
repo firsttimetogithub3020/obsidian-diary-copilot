@@ -2001,7 +2001,7 @@ export default class DiaryCopilotPlugin extends Plugin {
     new Notice("✦ 已開啟 Afterthought，可直接書寫多句或多段", 1800);
   }
 
-  private getLocalDateStr(): string {
+  getLocalDateStr(): string {
     const now = new Date();
     const y = now.getFullYear();
     const m = String(now.getMonth() + 1).padStart(2, "0");

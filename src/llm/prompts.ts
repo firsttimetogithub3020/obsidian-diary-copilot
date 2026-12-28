@@ -374,6 +374,7 @@ export function buildTidyUserPrompt(input: TidyPromptInput): string {
 3. "expressions": A list of 2 to 6 key natural English phrases/idioms/collocations from this entry (covering BOTH idiomatic renderings of the user's Chinese thoughts AND upgraded expressions from the user's English), each with:
    - "phrase": the English expression (e.g. "pick up [language]", "give oneself breathing room", "adopt vs. adapt")
    - "meaning": clear Traditional Chinese explanation (繁體中文解釋及用法提示)
+   - "practice": the shortest reusable form of the same expression, 1 to 6 words and under 60 characters, using only letters, spaces, hyphens and apostrophes (no brackets, slashes, "vs." or "..."). Use "your" for possessors. Example: phrase "adopt vs. adapt" → practice "adapt to"
 4. "mood": An array of 1 to 3 mood words in lowercase English (e.g., ["inspired", "reflective"]).
 5. "topics": An array of 1 to 4 topic keywords in lowercase English or Chinese.
 
@@ -392,7 +393,7 @@ Output ONLY valid JSON matching:
     }
   ],
   "expressions": [
-    { "phrase": "...", "meaning": "..." }
+    { "phrase": "...", "meaning": "...", "practice": "..." }
   ],
   "mood": ["..."],
   "topics": ["..."]

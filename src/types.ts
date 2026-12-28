@@ -33,6 +33,7 @@ export interface PluginSettings {
   showRibbonIcon: boolean;
   studyFeedUrl?: string;
   includeWeakWordsInInquiry?: boolean;
+  syncExpressions?: boolean;
 }
 
 export interface StudyFeedItem {
@@ -60,6 +61,20 @@ export interface StudyFeedResponse {
   hasStudiedToday: boolean;
   items: StudyFeedItem[];
   vocabWords: StudyVocabWord[];
+  practiceWords?: string[];
+  supportsDiarySync?: boolean;
+}
+
+export interface PracticeExpression {
+  word: string;
+  meaning: string;
+  date: string; // YYYY-MM-DD of the diary it came from
+}
+
+export interface ExpressionSyncPayload {
+  diaryDate: string;
+  expressions: PracticeExpression[];
+  used: string[];
 }
 
 export interface StoredSectionStudyContext {
@@ -130,4 +145,8 @@ export interface PluginData {
   usage: Record<string, DayUsage>; // Keyed by YYYY-MM-DD
   usedStudyTopicIds?: Record<string, string>; // topicId -> YYYY-MM-DD
   sectionStudyContexts?: Record<string, StoredSectionStudyContext>; // `${filePath}::${sectionHeading}` -> context
+  practiceWords?: string[]; // last known practice list, for matching while offline
+  sentExpressions?: Record<string, string>; // lowercased expression -> YYYY-MM-DD
+  pendingExpressionSync?: ExpressionSyncPayload[];
+  lastExpressionBacklogDate?: string;
 }

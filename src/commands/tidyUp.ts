@@ -1,6 +1,7 @@
 import { App, MarkdownView, Notice, TFile } from "obsidian";
 import type DiaryCopilotPlugin from "../main";
 import { buildTidySystemPrompt, buildTidyUserPrompt } from "../llm/prompts";
+import { syncDiaryExpressions } from "../services/expressionSync";
 import { FullTextShadowingModal } from "../ui/fullTextShadowingModal";
 
 const SYSTEM_H2_END =
@@ -581,12 +582,12 @@ export async function tidyUpTodayDiary(
     const relatedStr = relatedLinks.length > 0 ? `[${relatedLinks.join(", ")}]` : `[]`;
 
     let expressionsMd = "";
-    const expressionsList: Array<{ phrase: string; meaning: string }> = [];
+    const expressionsList: Array<{ phrase: string; meaning: string; practice?: string }> = [];
 
     if (Array.isArray(result.expressions) && result.expressions.length > 0) {
       for (const exp of result.expressions) {
         if (exp.phrase) {
-          expressionsList.push({ phrase: exp.phrase, meaning: exp.meaning || "" });
+          expressionsList.push({ phrase: exp.phrase, meaning: exp.meaning || "", practice: exp.practice });
           expressionsMd += `- **${exp.phrase}** — ${exp.meaning || ""}\n`;
         }
       }
@@ -726,6 +727,15 @@ ${expressionsMd.trim()}
         ? `🎉 已整理 ${selectedSections.length} 個勾選章節並同步至表達庫！（未勾選章節已完整保留）`
         : "🎉 今日日記整理完成！已自動同步至 Expressions 表達庫。"
     );
+
+    // 8. Share new expressions with Daily Edition in the background (words only, never the diary text)
+    void syncDiaryExpressions(app, plugin, {
+      diaryDate: entryDate,
+      adoptionKey: file.basename,
+      originalText: originalDraftText,
+      hubPath: targetFolder ? `${targetFolder}/Expressions.md` : "Expressions.md",
+      expressions: expressionsList,
+    });
 
     // Launch Mode B: Full-Text Shadowing Stage with the freshly tidied sections
     const shadowingTarget = isPartialSelection ? newEnglish : finalEnglish;
