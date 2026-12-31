@@ -11,6 +11,7 @@ import { ghostTextField, setGhostTextEffect, draftMarkField, setDraftMarkEffect 
 import { afterthoughtDecoPlugin, computeEnglishWordDiff } from "./ui/afterthoughtDeco";
 import { createDiaryKeymap } from "./ui/keymap";
 import { openTodayDiary } from "./commands/openToday";
+import { runWeaknessReview } from "./commands/weaknessReview";
 import { tidyUpTodayDiary } from "./commands/tidyUp";
 import { buildPolishSystemPrompt, buildPolishUserPrompt, buildInquirySystemPrompt, buildInquiryUserPrompt } from "./llm/prompts";
 import { parseInquiryResponse } from "./engine/parser";
@@ -542,6 +543,12 @@ export default class DiaryCopilotPlugin extends Plugin {
         }
         return false;
       },
+    });
+
+    this.addCommand({
+      id: "weakness-review",
+      name: "弱點回顧：整理我常犯的英文錯誤",
+      callback: () => runWeaknessReview(this.app, this),
     });
 
     this.addCommand({
@@ -2319,7 +2326,11 @@ export default class DiaryCopilotPlugin extends Plugin {
     this.clearGhostText();
 
     try {
-      const systemPrompt = buildInquirySystemPrompt(this.settings.englishLevel, this.settings.diaryTone);
+      const systemPrompt = buildInquirySystemPrompt(
+        this.settings.englishLevel,
+        this.settings.diaryTone,
+        this.settings.practiceWeaknesses ? this.data.weaknessFocus : undefined
+      );
       const userPrompt = buildInquiryUserPrompt({
         surroundingContext: inqContext.surroundingContext || (studyContext ? `## ${studyContext.title}` : ""),
         currentSentence: inqContext.focusSentence || studyContext?.title || "",

@@ -7,6 +7,8 @@ import { SummaryManager } from "../src/engine/summary";
 import { GeminiProvider } from "../src/llm/gemini";
 import { tidyUpTodayDiary } from "../src/commands/tidyUp";
 import { checkAndApplyPluginUpdate } from "../src/services/updater";
+import { findUnusedExpressions, parseCorrections, parsePatterns, runWeaknessReview } from "../src/commands/weaknessReview";
+import { buildInquirySystemPrompt } from "../src/llm/prompts";
 
 test("inquiry follows the cursor inside a headed section", () => {
   const doc = "# Work\nFirst thing happened. Second thing happened.\nThe last line.";
@@ -103,4 +105,66 @@ test("updater only looks at published releases", async () => {
   assert.ok(requested.length > 0);
   assert.deepEqual(requested.filter((u: string) => u.includes("/main/")), []);
   assert.ok(requested.some((u: string) => u.includes("/v9.9.9/main.js")));
+});
+
+const REVIEWED_NOTE = `## English
+- \`not this\` ➔ **outside the section**
+
+## ✍️ 我的英文精修對照
+### Work
+- **修改重點**：
+  - \`I very like\` ➔ **I really like**（副詞位置）
+  - \`discuss about\` ➔ **discuss**
+- 💡 \`中文\` ➔ **adopted suggestion**
+
+## Today's expressions
+- \`nor this\` ➔ **after the section**
+`;
+
+test("corrections come only from the review section", () => {
+  assert.deepEqual(
+    parseCorrections(REVIEWED_NOTE, "2026-12-30").map((c) => [c.original, c.upgraded, c.reason]),
+    [["I very like", "I really like", "副詞位置"], ["discuss about", "discuss", ""]]
+  );
+});
+
+test("patterns need two real corrections each", () => {
+  const response = JSON.stringify({ patterns: [{ title: "once", items: [1, 99] }, { title: "twice", items: [2, 3, 3] }] });
+  assert.deepEqual(parsePatterns(response, 3).map((p) => [p.title, p.items]), [["twice", [2, 3]]]);
+});
+
+test("review writes a new report and remembers the focus for inquiry", async () => {
+  const files: Record<string, string> = { "日記/Reviews/弱點回顧 2026-12-31.md": "my notes" };
+  const notes = ["2026-12-30", "2026-12-29", "2026-12-28"].map((d) => ({ basename: d, path: `日記/${d}.md` }));
+  const app: any = {
+    workspace: { openLinkText: async () => {} },
+    vault: {
+      getMarkdownFiles: () => notes,
+      cachedRead: async () => REVIEWED_NOTE,
+      create: async (k: string, v: string) => { files[k] = v; },
+      adapter: { exists: async (k: string) => k in files, mkdir: async () => {}, read: async (k: string) => files[k] },
+    },
+  };
+  const plugin: any = {
+    settings: { diaryFolder: "日記" },
+    data: {},
+    getLocalDateStr: () => "2026-12-31",
+    saveSettings: async () => {},
+    llm: { complete: async () => JSON.stringify({ patterns: [{ title: "副詞位置", tip: "放在動詞前", items: [1, 3] }] }) },
+  };
+  await runWeaknessReview(app, plugin);
+  assert.equal(files["日記/Reviews/弱點回顧 2026-12-31.md"], "my notes");
+  assert.match(files["日記/Reviews/弱點回顧 2026-12-31 (2).md"], /## 1\. 副詞位置（2 次）[\s\S]*\[\[2026-12-30\]\]/);
+  assert.deepEqual(plugin.data.weaknessFocus, ["副詞位置：放在動詞前"]);
+  assert.ok(buildInquirySystemPrompt("upper-intermediate", "casual", plugin.data.weaknessFocus).includes("放在動詞前"));
+  assert.ok(!buildInquirySystemPrompt("upper-intermediate").includes("weak_points"));
+});
+
+test("unused expressions ignore the AI rendering and count only later writing", () => {
+  const hub = "## [[2026-12-01]]\n- **face the music** — a\n- **hit the pillow** — b\n- **up for grabs** — c\n";
+  const notes = [
+    { date: "2026-12-02", content: "## 📖 日記正文\nI faced the music today.\n\n## English\nIt was up for grabs.\n" },
+    { date: "2026-12-01", content: "I hit the pillow." },
+  ];
+  assert.deepEqual(findUnusedExpressions(hub, notes, {}).map((e) => e.phrase), ["hit the pillow", "up for grabs"]);
 });

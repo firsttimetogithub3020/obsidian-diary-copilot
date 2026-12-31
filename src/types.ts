@@ -30,6 +30,7 @@ export interface PluginSettings {
   panelMinHeight: number;
   collapsedHeight?: number;
   enableSelectionLookup: boolean;
+  practiceWeaknesses: boolean;
   showRibbonIcon: boolean;
   studyFeedUrl?: string;
   includeWeakWordsInInquiry?: boolean;
@@ -149,4 +150,5 @@ export interface PluginData {
   sentExpressions?: Record<string, string>; // lowercased expression -> YYYY-MM-DD
   pendingExpressionSync?: ExpressionSyncPayload[];
   lastExpressionBacklogDate?: string;
+  weaknessFocus?: string[]; // top recurring weak points from the latest review
 }

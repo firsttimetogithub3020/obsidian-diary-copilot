@@ -1,3 +1,4 @@
+import { runWeaknessReview } from "./commands/weaknessReview";
 import { App, PluginSettingTab, Setting, Notice } from "obsidian";
 import type DiaryCopilotPlugin from "./main";
 import { PluginSettings, DiaryTone, EnglishLevel } from "./types";
@@ -22,6 +23,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   panelMinHeight: 160,
   collapsedHeight: 60,
   enableSelectionLookup: true,
+  practiceWeaknesses: true,
   showRibbonIcon: true,
   studyFeedUrl: "",
   includeWeakWordsInInquiry: true,
@@ -493,6 +495,21 @@ export class DiaryCopilotSettingTab extends PluginSettingTab {
             }
           });
       });
+
+    containerEl.createEl("h3", { text: "弱點回顧" });
+    new Setting(containerEl)
+      .setName("產生弱點回顧")
+      .setDesc("彙整反覆出現的錯誤和還沒自己用過的表達（Expressions.md），存到日記資料夾的 Reviews 子資料夾")
+      .addButton((btn) => btn.setButtonText("產生").onClick(() => runWeaknessReview(this.app, this.plugin)));
+    new Setting(containerEl)
+      .setName("提問時引導練習弱點")
+      .setDesc("依最近一次回顧的前三項弱點設計提問；先產生過回顧才會生效")
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.practiceWeaknesses).onChange(async (val) => {
+          this.plugin.settings.practiceWeaknesses = val;
+          await this.plugin.saveSettings();
+        })
+      );
 
     // Today's Usage
     const todayStr = this.plugin.getLocalDateStr();
