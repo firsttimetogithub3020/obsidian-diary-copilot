@@ -78,6 +78,19 @@ export default class DiaryCopilotPlugin extends Plugin {
     await this.loadPluginData();
 
     this.llm = new GeminiProvider(this.settings.geminiApiKey, this.settings.model);
+    let lastLimitNotice = 0;
+    this.llm.usageHooks = {
+      canRequest: () => {
+        const used = this.data.usage[this.getLocalDateStr()]?.requests || 0;
+        if (used < this.settings.dailyRequestLimit) return true;
+        if (Date.now() - lastLimitNotice > 60000) {
+          lastLimitNotice = Date.now();
+          new Notice(`⚠️ 今日 AI 請求已達上限（${this.settings.dailyRequestLimit} 次），可在外掛設定中調高。`, 6000);
+        }
+        return false;
+      },
+      record: (inTokens, outTokens) => this.recordUsage(inTokens, outTokens),
+    };
     this.summaryManager = new SummaryManager(this.app.vault, this.llm);
 
     // Initialize SuggestionScheduler
@@ -103,9 +116,6 @@ export default class DiaryCopilotPlugin extends Plugin {
             this.cardPanel?.setError(hasKey ? "⚠️ 連線異常，請檢查網路或模型" : "⚠️ 請先在 Diary Copilot 外掛設定中填入 Gemini API Key");
             this.clearGhostText();
           }
-        },
-        onUsageIncrement: (inTokens, outTokens) => {
-          this.recordUsage(inTokens, outTokens);
         },
         onShadowComplete: (completedText: string) => {
           new Notice("🎉 跟寫練習完成！", 2000);
@@ -3039,7 +3049,7 @@ export default class DiaryCopilotPlugin extends Plugin {
   }
 
   private recordUsage(inTokens: number, outTokens: number) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = this.getLocalDateStr();
     if (!this.data.usage[today]) {
       this.data.usage[today] = { requests: 0, inputTokens: 0, outputTokens: 0 };
     }

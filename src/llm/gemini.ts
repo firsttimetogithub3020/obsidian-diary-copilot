@@ -8,7 +8,14 @@ export const FALLBACK_MODELS = [
   "gemini-2.5-pro",
 ];
 
+export interface UsageHooks {
+  /** Return false to block the request (daily limit reached). */
+  canRequest: () => boolean;
+  record: (inputTokens: number, outputTokens: number) => void;
+}
+
 export class GeminiProvider implements LLMProvider {
+  usageHooks?: UsageHooks;
   private apiKey: string;
   private primaryModel: string;
   private activeWorkingModel: string;
@@ -18,6 +25,19 @@ export class GeminiProvider implements LLMProvider {
     this.apiKey = apiKey;
     this.primaryModel = primaryModel || "gemini-flash-lite-latest";
     this.activeWorkingModel = this.primaryModel;
+  }
+
+  private assertWithinLimit() {
+    if (this.usageHooks && !this.usageHooks.canRequest()) {
+      throw new Error("今日 AI 請求次數已達上限，可在外掛設定中調高「每日請求上限」。");
+    }
+  }
+
+  private recordUsage(meta: any) {
+    this.usageHooks?.record(
+      meta?.promptTokenCount || 0,
+      (meta?.candidatesTokenCount || 0) + (meta?.thoughtsTokenCount || 0)
+    );
   }
 
   updateConfig(apiKey: string, primaryModel: string) {
@@ -155,6 +175,7 @@ export class GeminiProvider implements LLMProvider {
     if (!this.apiKey) {
       throw new Error("Gemini API key is not configured.");
     }
+    this.assertWithinLimit();
 
     const modelsToTry = [
       req.modelOverride || this.activeWorkingModel,
@@ -242,6 +263,7 @@ export class GeminiProvider implements LLMProvider {
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
     let accumulatedText = "";
+    let usageMetadata: any;
 
     try {
       while (true) {
@@ -266,6 +288,7 @@ export class GeminiProvider implements LLMProvider {
 
           try {
             const data = JSON.parse(jsonStr);
+            if (data.usageMetadata) usageMetadata = data.usageMetadata;
             const candidates = data.candidates;
             if (candidates && candidates.length > 0) {
               const parts = candidates[0].content?.parts;
@@ -285,6 +308,7 @@ export class GeminiProvider implements LLMProvider {
       }
     } finally {
       reader.releaseLock();
+      this.recordUsage(usageMetadata);
     }
 
     return accumulatedText;
@@ -294,6 +318,7 @@ export class GeminiProvider implements LLMProvider {
     if (!this.apiKey) {
       throw new Error("Gemini API key is not configured.");
     }
+    this.assertWithinLimit();
 
     const modelsToTry = [
       req.modelOverride || this.activeWorkingModel,
@@ -389,6 +414,7 @@ export class GeminiProvider implements LLMProvider {
     }
 
     const data = resp.json;
+    this.recordUsage(data.usageMetadata);
     const candidates = data.candidates;
     if (candidates && candidates.length > 0) {
       const parts = candidates[0].content?.parts;

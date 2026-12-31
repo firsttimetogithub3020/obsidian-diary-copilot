@@ -364,8 +364,8 @@ export function extractInquiryContext(docText: string, cursorOffset: number): In
     const candidate = extractSentenceToPolish(cleanDoc, clampedCursor);
     if (
       candidate &&
-      candidate.startIndex >= sectionStart &&
-      candidate.endIndex <= sectionEnd &&
+      candidate.from >= sectionStart &&
+      candidate.to <= sectionEnd &&
       candidate.sentence.trim().length > 0 &&
       !candidate.sentence.trim().startsWith("#")
     ) {

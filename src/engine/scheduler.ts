@@ -12,7 +12,6 @@ export interface SchedulerCallbacks {
   onLoading: () => void;
   onSuggestion: (item: SuggestionItem, isStreaming: boolean) => void;
   onError: () => void;
-  onUsageIncrement?: (inputTokens: number, outputTokens: number) => void;
   onShadowComplete?: (completedText: string) => void;
   onOralShadowComplete?: (targetText: string, anchorPos: number, cursorOffset: number) => void;
   onShadowAbandon?: () => void;

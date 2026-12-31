@@ -495,7 +495,7 @@ export class DiaryCopilotSettingTab extends PluginSettingTab {
       });
 
     // Today's Usage
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = this.plugin.getLocalDateStr();
     const dayUsage = this.plugin.data.usage[todayStr] || { requests: 0, inputTokens: 0, outputTokens: 0 };
     containerEl.createEl("h3", { text: "今日使用量統計" });
     const usageBox = containerEl.createDiv({ cls: "setting-item-description" });

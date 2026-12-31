@@ -3,6 +3,7 @@ import type DiaryCopilotPlugin from "../main";
 import { buildTidySystemPrompt, buildTidyUserPrompt } from "../llm/prompts";
 import { syncDiaryExpressions } from "../services/expressionSync";
 import { FullTextShadowingModal } from "../ui/fullTextShadowingModal";
+import { extraFrontmatterLines } from "../engine/frontmatter";
 
 const SYSTEM_H2_END =
   "(?=\\n##\\s+(?:📖\\s*日記正文|English|✍️\\s*我的英文精修對照|撰寫初稿|中文原稿|中文對照|Today's expressions)\\s*(?:\\n|$)|$)";
@@ -426,6 +427,8 @@ export async function tidyUpTodayDiary(
     return;
   }
 
+  // Flush unsaved editor text first so the snapshot (and backup) match what is on screen
+  await activeView.save();
   const rawDoc = await app.vault.read(file);
   if (!rawDoc || rawDoc.trim().length === 0) {
     new Notice("當前日記內容為空，無法整理。");
@@ -447,7 +450,13 @@ export async function tidyUpTodayDiary(
       if (!(await app.vault.adapter.exists(draftsFolder))) {
         await app.vault.adapter.mkdir(draftsFolder);
       }
-      await app.vault.adapter.write(backupPath, rawDoc);
+      // Never overwrite an earlier backup: later runs get a timestamped copy
+      let targetPath = backupPath;
+      if (await app.vault.adapter.exists(backupPath)) {
+        const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+        targetPath = `${draftsFolder}/${file.basename}-${stamp}.md`;
+      }
+      await app.vault.adapter.write(targetPath, rawDoc);
     } catch (backupErr) {
       console.warn("[Diary Copilot] Draft backup warning (non-fatal):", backupErr);
     }
@@ -688,6 +697,12 @@ export async function tidyUpTodayDiary(
       ? `\n## ✍️ 我的英文精修對照\n${finalReviewContent}\n`
       : "";
 
+    const extraProps = extraFrontmatterLines(rawDoc, [
+      "title", "date", "created", "type", "mood", "topics", "level", "related",
+    ])
+      .map((line) => `${line}\n`)
+      .join("");
+
     // Template A:
     // 1. `## 📖 日記正文` (User's Chinese & original Afterthought 100% preserved verbatim)
     // 2. `## English` (Native English rendering of Chinese + polished `#### Afterthought` kept distinct, directly feeding Full-Text Shadowing)
@@ -702,7 +717,7 @@ mood: [${moodList}]
 topics: [${topicList}]
 level: ${plugin.settings.englishLevel}
 related: ${relatedStr}
----
+${extraProps}---
 
 ${topUncompiledBlock}## 📖 日記正文
 ${diaryBodyContent}
@@ -716,7 +731,18 @@ ${expressionsMd.trim()}
 > 📖 查看歷史累積的全部表達：[[Expressions|📚 點此一次瀏覽全部表達庫]]
 `;
 
-    await app.vault.modify(file, finalContent);
+    // The AI call takes a while: if the note changed meanwhile, leave it alone
+    if (activeView.file === file) await activeView.save();
+    let changedMeanwhile = false;
+    await app.vault.process(file, (current) => {
+      changedMeanwhile = current !== rawDoc;
+      return changedMeanwhile ? current : finalContent;
+    });
+    if (changedMeanwhile) {
+      notice.hide();
+      new Notice("⚠️ 整理期間筆記內容有更動，為避免覆蓋，這次沒有寫入。請再執行一次整理。", 8000);
+      return;
+    }
 
     // 7. Update central Expressions.md hub (merge on partial tidy so earlier expressions today are never lost!)
     await updateExpressionsHub(app, targetFolder, todayDate, expressionsList, isPartialSelection);
