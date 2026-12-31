@@ -4,42 +4,43 @@ import { LLMProvider } from "../llm/provider";
 export class SummaryManager {
   private vault: Vault;
   private llm: LLMProvider;
-  private paragraphSummaries: Map<string, string> = new Map();
+  private cached: { source: string; summary: string } | null = null;
 
   constructor(vault: Vault, llm: LLMProvider) {
     this.vault = vault;
     this.llm = llm;
   }
 
-  getParagraphSummary(filePath: string): string | undefined {
-    return this.paragraphSummaries.get(filePath);
-  }
-
-  async updateParagraphSummary(filePath: string, fullDocText: string) {
+  /**
+   * Summary of the paragraphs before the current one, generated only when a request needs it
+   * and reused while those paragraphs stay the same.
+   */
+  async getParagraphSummary(fullDocText: string): Promise<string | undefined> {
     const paragraphs = fullDocText
       .split(/\n\s*\n/)
       .map((p) => p.trim())
       .filter((p) => p.length > 0 && !p.startsWith("---"));
 
     // If less than 3 paragraphs, no need to compress into a summary yet
-    if (paragraphs.length < 3) {
-      this.paragraphSummaries.delete(filePath);
-      return;
-    }
+    if (paragraphs.length < 3) return undefined;
 
-    const earlierParagraphs = paragraphs.slice(0, paragraphs.length - 1).join("\n\n");
+    const earlierParagraphs = paragraphs.slice(0, -1).join("\n\n");
+    if (this.cached?.source === earlierParagraphs) return this.cached.summary;
+
     try {
-      const summary = await this.llm.complete({
-        systemPrompt: "Summarize the following diary paragraphs in 2-3 concise English sentences, capturing main events and emotions.",
-        userPrompt: `<diary_text>\n${earlierParagraphs}\n</diary_text>`,
-        maxOutputTokens: 100,
-        temperature: 0.3,
-      });
-      if (summary) {
-        this.paragraphSummaries.set(filePath, summary.trim());
-      }
+      const summary = (
+        await this.llm.complete({
+          systemPrompt: "Summarize the following diary paragraphs in 2-3 concise English sentences, capturing main events and emotions.",
+          userPrompt: `<diary_text>\n${earlierParagraphs}\n</diary_text>`,
+          maxOutputTokens: 100,
+          temperature: 0.3,
+        })
+      ).trim();
+      if (!summary) return undefined;
+      this.cached = { source: earlierParagraphs, summary };
+      return summary;
     } catch {
-      // Quiet background failure
+      return undefined; // The request still works without a summary
     }
   }
 

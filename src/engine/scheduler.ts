@@ -15,6 +15,7 @@ export interface SchedulerCallbacks {
   onShadowComplete?: (completedText: string) => void;
   onOralShadowComplete?: (targetText: string, anchorPos: number, cursorOffset: number) => void;
   onShadowAbandon?: () => void;
+  getParagraphSummary?: (fullDocText: string) => Promise<string | undefined>;
 }
 
 const PUNCTUATION_OR_SPACE_REGEX = /[,.?!;:，。？！、\s]$/;
@@ -97,15 +98,14 @@ export class SuggestionScheduler {
     this.lastContextHash = "";
   }
 
-  refetch(context: ExtractedContext, styleSummary?: string, paragraphSummary?: string) {
+  refetch(context: ExtractedContext, styleSummary?: string) {
     this.lastContextHash = "";
-    this.triggerFetch(context, styleSummary, paragraphSummary);
+    this.triggerFetch(context, styleSummary);
   }
 
   handleDocChange(
     context: ExtractedContext,
-    styleSummary?: string,
-    paragraphSummary?: string
+    styleSummary?: string
   ) {
     const settings = this.getSettings();
 
@@ -125,7 +125,7 @@ export class SuggestionScheduler {
           this.callbacks.onShadowAbandon?.();
           this.callbacks.onLoading();
           // Instant 0ms trigger for new line: do not wait for debounce!
-          this.triggerFetch(context, styleSummary, paragraphSummary);
+          this.triggerFetch(context, styleSummary);
           return;
         } else {
           const match = tryMatchPrefix(typedDiff, this.originalContinueText);
@@ -142,7 +142,7 @@ export class SuggestionScheduler {
 
               // Instant 0ms trigger for next sentence: do not wait for debounce!
               this.callbacks.onLoading();
-              this.triggerFetch(context, styleSummary, paragraphSummary);
+              this.triggerFetch(context, styleSummary);
               return;
             }
           } else {
@@ -159,7 +159,7 @@ export class SuggestionScheduler {
               }
 
               this.callbacks.onLoading();
-              this.triggerFetch(context, styleSummary, paragraphSummary);
+              this.triggerFetch(context, styleSummary);
               return;
             }
 
@@ -192,7 +192,7 @@ export class SuggestionScheduler {
           // Finished typing Card 1
           this.clear();
           this.callbacks.onLoading();
-          this.triggerFetch(context, styleSummary, paragraphSummary);
+          this.triggerFetch(context, styleSummary);
           return;
         }
       }
@@ -223,14 +223,13 @@ export class SuggestionScheduler {
     this.callbacks.onLoading();
 
     this.timer = window.setTimeout(() => {
-      this.triggerFetch(context, styleSummary, paragraphSummary);
+      this.triggerFetch(context, styleSummary);
     }, delay);
   }
 
   private async triggerFetch(
     context: ExtractedContext,
-    styleSummary?: string,
-    paragraphSummary?: string
+    styleSummary?: string
   ) {
     const settings = this.getSettings();
     if (!settings.geminiApiKey) {
@@ -263,6 +262,10 @@ export class SuggestionScheduler {
     const requestId = ++this.currentRequestId;
     const abortController = new AbortController();
     this.activeAbortController = abortController;
+
+    const paragraphSummary = await this.callbacks.getParagraphSummary?.(context.fullDocText);
+    // A newer request or a clear() may have happened while summarizing
+    if (requestId !== this.currentRequestId || abortController.signal.aborted) return;
 
     const systemPrompt = buildSuggestionSystemPrompt(settings.englishLevel, settings.diaryTone, styleSummary);
     const userPrompt = buildSuggestionUserPrompt({

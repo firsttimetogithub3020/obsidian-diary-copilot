@@ -24,30 +24,27 @@
 > 1. 本外掛有**另一個獨立的 Obsidian 帳號**在 iPhone、iPad、Mac 等跨平台裝置上活躍使用，該帳號無法透過本機的 Obsidian Sync 獲得代碼。
 > 2. 第三方社群工具（如 BRAT 外掛）連線 GitHub 下載經常不穩定且無法保證及時生效。
 > 3. **因此，外掛內部必須始終具備「自行連線 GitHub 下載更新」的能力（`src/services/updater.ts`）！嚴禁擅自移除 GitHub 直連下載邏輯！**
-> 4. **發布時必須同步更新 GitHub Release 實體檔案與倉庫 `main.js`，絕不可只改版本號！**
+> 4. **更新只認正式發行版（`v版號` 標籤），不讀 `main` 分支。`main.js` 仍須提交進倉庫：新版外掛從標籤下載它，0.3.102 以前的舊版外掛從 `main` 下載它。**
 
 ### 1. 雙軌更新閉環（Dual Update Pipeline）
 ```mermaid
 flowchart TD
     A["電腦本機修改代碼"] --> B["npm run deploy (編譯 main.js 與 styles.css)"]
     B --> C["本機 Vault 熱部署"]
-    B --> D["Git Push (含 main.js) & gh release create"]
+    B --> D["Git Push (含 main.js) ➔ 推送 v版號 標籤<br/>GitHub Actions 建立發行版"]
     C --> E["同一帳號：本機 Obsidian Sync 雲端同步"]
     D --> F["另一獨立帳號 (iPhone / iPad / Mac)：<br/>點擊 ⚙️ 設定 ➔ [🚀 檢查並更新外掛]<br/>外掛內部自動連線公開 GitHub 下載最新檔案覆蓋並重載"]
     E --> G["完成更新，即刻生效"]
     F --> G
 ```
 
-### 2. 每次發布版本的標準閉環三步驟（Mandatory Release Protocol）
-每次版本遞增（無論是大版更或小修復），代理人**必須且只能**嚴格依序執行：
-1. **編譯與熱部署**：
-   執行 `npm run deploy`，確保本地輸出最新 `main.js`、`styles.css`、`manifest.json`。
-2. **Git 倉庫推送（必須包含 `main.js`）**：
-   `git add -A && git commit -m "..." && git push origin main`
-   （`.gitignore` 絕對不可忽略 `main.js`，確保 GitHub `main` 分支隨時可作為 Raw CDN 備援下載）。
-3. **發布 GitHub Release 實體資產**：
-   執行 `gh release create vX.Y.Z main.js manifest.json styles.css --title "..." --notes "..."`
-   （確保 GitHub Releases 頁面具備實體二進位檔案，供所有跨帳號之 iPhone/iPad/Mac 自主下載更新）。
+### 2. 每次發布版本的標準流程（Mandatory Release Protocol）
+只用這一種方式發布，**不要手動執行 `gh release create`**（推送標籤後 GitHub Actions 會自己建立發行版）。
+1. **升版號**：`manifest.json` 與 `package.json` 改成新版號。
+2. **編譯與熱部署**：執行 `npm run deploy`（會先做型別檢查與測試，任一失敗就停止）。
+3. **提交並推送**：提交原始碼與 `main.js`、`manifest.json`，`git push origin main`。
+4. **推送標籤**：`git tag vX.Y.Z && git push origin vX.Y.Z`。
+5. **確認**：GitHub Actions 成功，發行版附有 `main.js`、`manifest.json`、`styles.css`。
 
 ---
 

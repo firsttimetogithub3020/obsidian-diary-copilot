@@ -1,5 +1,5 @@
 import { Platform, Notice } from "obsidian";
-import type { GeminiClient } from "../llm/gemini";
+import type { GeminiProvider } from "../llm/gemini";
 import type { EnglishLevel, DiaryTone } from "../types";
 import { buildVoiceRefineSystemPrompt, buildVoiceRefineUserPrompt } from "../llm/prompts";
 import { parseVoiceRefineResponse, VoiceRefineResult } from "../engine/parser";
@@ -29,7 +29,7 @@ export interface VoiceStageCallbacks {
 
 export class VoiceStage {
   private containerEl: HTMLElement;
-  private llm: GeminiClient;
+  private llm: GeminiProvider;
   private callbacks: VoiceStageCallbacks;
 
   private activeTab: "free" | "interview" = "free";
@@ -41,7 +41,7 @@ export class VoiceStage {
   // Active spoken/written draft tracking for replacement
   private currentDraftInfo: { from: number; to: number; sourceText: string; rawInserted: string } | null = null;
 
-  constructor(containerEl: HTMLElement, llm: GeminiClient, callbacks: VoiceStageCallbacks) {
+  constructor(containerEl: HTMLElement, llm: GeminiProvider, callbacks: VoiceStageCallbacks) {
     this.containerEl = containerEl;
     this.llm = llm;
     this.callbacks = callbacks;

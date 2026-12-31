@@ -1,11 +1,11 @@
 import { Plugin, MarkdownView, TFile, Platform, Notice } from "obsidian";
 import { EditorView, ViewUpdate } from "@codemirror/view";
 import { DEFAULT_SETTINGS, DiaryCopilotSettingTab, DIARY_TONE_OPTIONS, GEPT_LEVEL_OPTIONS } from "./settings";
-import { PluginData, PluginSettings, SuggestionItem, DiaryTone, InquiryItem, EnglishLevel, StoredSectionStudyContext } from "./types";
+import { PluginData, PluginSettings, SuggestionItem, DiaryTone, InquiryItem, EnglishLevel, StoredSectionStudyContext, CopilotMode } from "./types";
 import { GeminiProvider } from "./llm/gemini";
 import { SummaryManager } from "./engine/summary";
 import { SuggestionScheduler } from "./engine/scheduler";
-import { extractContextFromDoc, extractSentenceToPolish, extractParagraphToPolish, extractInquiryContext } from "./engine/context";
+import { extractContextFromDoc, extractSentenceToPolish, extractParagraphToPolish, extractInquiryContext, SentenceToPolish } from "./engine/context";
 import { CardPanel, forceDismissSoftKeyboard, capitalizeSentenceStart } from "./ui/cardPanel";
 import { ghostTextField, setGhostTextEffect, draftMarkField, setDraftMarkEffect } from "./ui/ghostText";
 import { afterthoughtDecoPlugin, computeEnglishWordDiff } from "./ui/afterthoughtDeco";
@@ -33,7 +33,7 @@ export default class DiaryCopilotPlugin extends Plugin {
   private activeView: MarkdownView | null = null;
   private lastActiveMarkdownView: MarkdownView | null = null;
   private currentFilePath = "";
-  private cardPanel: CardPanel | null = null;
+  cardPanel: CardPanel | null = null;
   private currentActiveEditorView: EditorView | null = null;
   private isPolishMode = false;
   private currentPolishItem: SuggestionItem | null = null;
@@ -98,6 +98,7 @@ export default class DiaryCopilotPlugin extends Plugin {
       this.llm,
       () => this.settings,
       {
+        getParagraphSummary: (docText: string) => this.summaryManager.getParagraphSummary(docText),
         onLoading: () => {
           if (!this.isPolishMode) {
             this.cardPanel?.setLoading();
@@ -1156,9 +1157,8 @@ export default class DiaryCopilotPlugin extends Plugin {
         if (docText.trim().length > 0) {
           const context = extractContextFromDoc(docText, cursor);
           const filePath = activeMarkdownView.file?.path || "";
-          const paragraphSummary = this.summaryManager.getParagraphSummary(filePath);
           const styleSummary = this.data.styleSummary?.summary;
-          this.scheduler.handleDocChange(context, styleSummary, paragraphSummary);
+          this.scheduler.handleDocChange(context, styleSummary);
         } else {
           this.cardPanel?.renderIdleState();
         }
@@ -1190,11 +1190,9 @@ export default class DiaryCopilotPlugin extends Plugin {
         const docText = this.currentActiveEditorView.state.doc.toString();
         const cursor = this.currentActiveEditorView.state.selection.main.head;
         const context = extractContextFromDoc(docText, cursor);
-        const filePath = this.activeView.file.path;
-        const paragraphSummary = this.summaryManager.getParagraphSummary(filePath);
         const styleSummary = this.data.styleSummary?.summary;
 
-        this.scheduler.refetch(context, styleSummary, paragraphSummary);
+        this.scheduler.refetch(context, styleSummary);
       }
       return;
     }
@@ -1218,11 +1216,9 @@ export default class DiaryCopilotPlugin extends Plugin {
       const docText = this.currentActiveEditorView.state.doc.toString();
       const cursor = this.currentActiveEditorView.state.selection.main.head;
       const context = extractContextFromDoc(docText, cursor);
-      const filePath = this.activeView.file.path;
-      const paragraphSummary = this.summaryManager.getParagraphSummary(filePath);
       const styleSummary = this.data.styleSummary?.summary;
 
-      this.scheduler.refetch(context, styleSummary, paragraphSummary);
+      this.scheduler.refetch(context, styleSummary);
     }
   }
 
@@ -1239,11 +1235,9 @@ export default class DiaryCopilotPlugin extends Plugin {
       const docText = this.currentActiveEditorView.state.doc.toString();
       const cursor = this.currentActiveEditorView.state.selection.main.head;
       const context = extractContextFromDoc(docText, cursor);
-      const filePath = this.activeView.file.path;
-      const paragraphSummary = this.summaryManager.getParagraphSummary(filePath);
       const styleSummary = this.data.styleSummary?.summary;
 
-      this.scheduler.refetch(context, styleSummary, paragraphSummary);
+      this.scheduler.refetch(context, styleSummary);
     }
   }
 
@@ -1573,28 +1567,9 @@ export default class DiaryCopilotPlugin extends Plugin {
       this.resetPolishToggleState();
     }
 
-    const docText = update.state.doc.toString();
-    const cursor = update.state.selection.main.head;
-    const context = extractContextFromDoc(docText, cursor);
-
-    const filePath = this.activeView.file?.path || "";
-    const paragraphSummary = this.summaryManager.getParagraphSummary(filePath);
-    const styleSummary = this.data.styleSummary?.summary;
-
     // Option 1: Zero typing passive continuation distraction.
     // Typing never triggers automatic prediction cards or ghost text.
     // Diary Copilot operates purely on active user requests (❓ Inquiry, ✨ Polish, ✨ Shadowing) and Alt+1~4 shortcuts.
-
-    // Update paragraph summary in background if newline was inserted
-    for (const tr of update.transactions) {
-      if (tr.docChanged) {
-        tr.changes.iterChanges((_fromA, _toA, _fromB, _toB, inserted) => {
-          if (inserted.toString().includes("\n")) {
-            this.summaryManager.updateParagraphSummary(filePath, docText);
-          }
-        });
-      }
-    }
   }
 
   private resetPolishToggleState() {
@@ -3015,9 +2990,8 @@ export default class DiaryCopilotPlugin extends Plugin {
     editor.focus();
     const newContext = extractContextFromDoc(editor.getValue(), anchorPos + targetText.length);
     const filePath = activeMarkdownView.file.path;
-    const paragraphSummary = this.summaryManager.getParagraphSummary(filePath);
     const styleSummary = this.data.styleSummary?.summary;
-    this.scheduler.handleDocChange(newContext, styleSummary, paragraphSummary);
+    this.scheduler.handleDocChange(newContext, styleSummary);
   }
 
   executeOralAdoption(

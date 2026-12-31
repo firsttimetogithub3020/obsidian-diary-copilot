@@ -2165,9 +2165,9 @@ export class CardPanel {
       // 4. 卡片顯示切換：📖 展開 ⇄ 🔽 關閉
       const areCardsShowing = this.isCardsExpanded && 
         !this.isCollapsed && 
-        !this.panelEl.hasClass("is-cards-closed") && 
-        !this.panelEl.hasClass("is-keyboard-writing") && 
-        !this.panelEl.hasClass("is-compact-idle");
+        !this.panelEl?.hasClass("is-cards-closed") && 
+        !this.panelEl?.hasClass("is-keyboard-writing") && 
+        !this.panelEl?.hasClass("is-compact-idle");
 
       this.foldBtnEl = this.headerSysEl.createEl("button", {
         cls: `diary-copilot-action-btn diary-copilot-fold-toggle-btn ${areCardsShowing ? "is-expanded" : "is-folded"}`,

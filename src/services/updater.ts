@@ -76,35 +76,23 @@ async function fetchSafe(url: string, headers: Record<string, string> = {}): Pro
 }
 
 /**
- * Fetches the latest manifest from multiple fallback endpoints (raw GitHub CDN -> release asset download -> GitHub API).
+ * Fetches the manifest of the latest published release. The `main` branch is deliberately
+ * not consulted, so devices only receive versions that were actually released.
  */
 async function fetchLatestManifest(): Promise<any | null> {
-  const cacheBuster = `?t=${Date.now()}`;
-
-  // 1. Direct Raw GitHub CDN (fastest, no 302 redirects, highly reliable on Android & iOS mobile)
-  const rawUrl = `https://raw.githubusercontent.com/${REPO}/main/manifest.json${cacheBuster}`;
-  const rawResp = await fetchSafe(rawUrl);
-  if (rawResp) {
-    const parsed = parseResponseJson(rawResp);
-    if (parsed?.version) return parsed;
-  }
-
-  // 2. Latest Release Asset Download URL
-  const releaseDownloadUrl = `https://github.com/${REPO}/releases/latest/download/manifest.json${cacheBuster}`;
+  const releaseDownloadUrl = `https://github.com/${REPO}/releases/latest/download/manifest.json?t=${Date.now()}`;
   const relResp = await fetchSafe(releaseDownloadUrl);
   if (relResp) {
     const parsed = parseResponseJson(relResp);
     if (parsed?.version) return parsed;
   }
 
-  // 3. GitHub API
   const apiUrl = `https://api.github.com/repos/${REPO}/releases/latest`;
   const apiResp = await fetchSafe(apiUrl, { "User-Agent": "obsidian-diary-copilot" });
   if (apiResp) {
     const parsed = parseResponseJson(apiResp);
     if (parsed?.tag_name) {
-      const ver = parsed.tag_name.replace(/^v/, "");
-      return { version: ver };
+      return { version: parsed.tag_name.replace(/^v/, "") };
     }
   }
 
@@ -112,15 +100,13 @@ async function fetchLatestManifest(): Promise<any | null> {
 }
 
 /**
- * Downloads a release asset trying the versioned release tag first, raw github branch, then latest release download.
+ * Downloads one file of a specific release. The raw URL is pinned to the release tag
+ * (no redirect, reliable on mobile); the release asset is the fallback.
  */
 async function downloadAsset(filename: string, version: string): Promise<string | null> {
-  const cacheBuster = `?t=${Date.now()}`;
   const urls = [
-    `https://raw.githubusercontent.com/${REPO}/main/${filename}${cacheBuster}`,
+    `https://raw.githubusercontent.com/${REPO}/v${version}/${filename}`,
     `https://github.com/${REPO}/releases/download/v${version}/${filename}`,
-    `https://github.com/${REPO}/releases/latest/download/${filename}`,
-    `https://raw.githubusercontent.com/${REPO}/v${version}/${filename}${cacheBuster}`,
   ];
 
   for (const url of urls) {

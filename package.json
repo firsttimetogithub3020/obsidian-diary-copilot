@@ -1,12 +1,14 @@
 {
   "name": "obsidian-diary-copilot",
-  "version": "0.3.102",
+  "version": "0.3.103",
   "description": "AI-guided English diary writing with live suggestions.",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
-    "build": "node esbuild.config.mjs production",
-    "deploy": "node esbuild.config.mjs production && copy main.js E:\\AI-Knowledge-System\\Obsidian-Vault\\.obsidian\\plugins\\diary-copilot\\ /Y && copy manifest.json E:\\AI-Knowledge-System\\Obsidian-Vault\\.obsidian\\plugins\\diary-copilot\\ /Y && copy styles.css E:\\AI-Knowledge-System\\Obsidian-Vault\\.obsidian\\plugins\\diary-copilot\\ /Y"
+    "typecheck": "tsc --noEmit",
+    "test": "esbuild tests/run.test.ts --bundle --platform=node --alias:obsidian=./tests/obsidian-stub.js --external:@codemirror/* --outfile=node_modules/.cache/dc-test.js --log-level=warning && node node_modules/.cache/dc-test.js",
+    "build": "npm run typecheck && node esbuild.config.mjs production",
+    "deploy": "npm run build && npm test && copy main.js E:\\AI-Knowledge-System\\Obsidian-Vault\\.obsidian\\plugins\\diary-copilot\\ /Y && copy manifest.json E:\\AI-Knowledge-System\\Obsidian-Vault\\.obsidian\\plugins\\diary-copilot\\ /Y && copy styles.css E:\\AI-Knowledge-System\\Obsidian-Vault\\.obsidian\\plugins\\diary-copilot\\ /Y"
   },
   "keywords": [
     "obsidian",
